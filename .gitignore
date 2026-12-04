@@ -1,0 +1,56 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Secrets & personal workspace
+.env
+kaggle.json
+/.local/
+
+# Data (large competition files & cached intermediates)
+/data/raw/*
+!/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+
+# Submissions (commit registry.csv only; ignore ~17 MB CSV files)
+/submissions/*.csv
+/submissions/**/*.csv
+!/submissions/registry.csv
+
+# Experiment heavy artifacts (commit registry.csv, configs, metrics, and notes)
+/experiments/**/*.pt
+/experiments/**/*.pth
+/experiments/**/*.ckpt
+/experiments/**/*.pkl
+/experiments/**/*.joblib
+/experiments/**/*.npy
+/experiments/**/*.npz
+/experiments/**/*.parquet
+/experiments/**/*.png
+/experiments/**/*.pdf
+
+# LaTeX build artifacts
+/report/*.aux
+/report/*.log
+/report/*.fls
+/report/*.fdb_latexmk
+/report/*.synctex.gz
+/report/*.toc
+/report/*.out
+/report/*.pdf
+
+# OS / Editor
+.DS_Store
+Thumbs.db
