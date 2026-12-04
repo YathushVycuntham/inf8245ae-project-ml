@@ -18,11 +18,9 @@ dist/
 kaggle.json
 /.local/
 
-# Data (large competition files & cached intermediates)
+# Data (large competition files added locally by each user)
 /data/raw/*
 !/data/raw/.gitkeep
-/data/processed/*
-!/data/processed/.gitkeep
 
 # Submissions (commit registry.csv only; ignore ~17 MB CSV files)
 /submissions/*.csv

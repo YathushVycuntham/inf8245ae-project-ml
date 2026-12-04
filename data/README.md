@@ -11,7 +11,6 @@
   - `sample_submission.csv`
   - `README.md`
   - `ATTRIBUTION.md`
-- `processed/` — Cached splits, preprocessed features, or intermediate parquet/numpy artifacts (gitignored).
 
 ## Teammate Setup
 

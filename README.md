@@ -4,7 +4,7 @@ Baseline repository for the **INF8245AE Perturb-seq Knockdown Responses** Kaggle
 
 ## Repository Layout
 
-- `data/` — Raw competition files (`data/raw/inf8245ae-knockdown-responses/`, gitignored) and cached intermediates (`data/processed/`, gitignored). See [data/README.md](data/README.md).
+- `data/` — Raw competition files (`data/raw/inf8245ae-knockdown-responses/`, gitignored). See [data/README.md](data/README.md).
 - `src/knockdown/` — Reusable Python package (`paths`, `data`, `metrics`, `submission`) shared between local runs and Kaggle notebooks.
 - `notebooks/` — Exploratory analysis (`01_eda.ipynb`) and Kaggle-ready baseline workflow (`02_kaggle_baseline.ipynb`).
 - `experiments/` — Shared experiment registry ([experiments/registry.csv](experiments/registry.csv)) and per-run notes; heavy model artifacts are gitignored.

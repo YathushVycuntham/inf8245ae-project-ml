@@ -47,16 +47,6 @@ def get_data_dir(data_dir: str | Path | None = None) -> Path:
     )
 
 
-def get_processed_dir() -> Path:
-    """Return directory for cached processed features/splits."""
-    if is_kaggle():
-        out = KAGGLE_WORKING_ROOT / "processed"
-    else:
-        out = get_project_root() / "data" / "processed"
-    out.mkdir(parents=True, exist_ok=True)
-    return out
-
-
 def get_submissions_dir() -> Path:
     """Return directory for generated submission CSVs."""
     if is_kaggle():

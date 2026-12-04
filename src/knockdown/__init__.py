@@ -18,7 +18,6 @@ from knockdown.data import (
 from knockdown.metrics import pearson_entry, score_predictions
 from knockdown.paths import (
     get_data_dir,
-    get_processed_dir,
     get_project_root,
     get_submissions_dir,
     is_kaggle,
@@ -32,7 +31,6 @@ __all__ = [
     "META_COLS",
     "SCORED_LINES",
     "get_data_dir",
-    "get_processed_dir",
     "get_project_root",
     "get_scored_genes",
     "get_submissions_dir",
