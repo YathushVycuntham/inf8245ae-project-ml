@@ -276,7 +276,10 @@ class PearsonResidualMLPModel:
         self._skip_std = np.maximum(np.std(skip_use, axis=0, keepdims=True), 1e-6)
         skip_std = skip_use / self._skip_std
 
-        x_in_full = np.hstack([z_std, skip_std, cond_use]).astype(np.float32)
+        parts = [z_std, skip_std, cond_use]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_use))
+        x_in_full = np.hstack(parts).astype(np.float32)
         skip_f32 = skip_std.astype(np.float32)
         cond_f32 = cond_use.astype(np.float32)
 
@@ -346,7 +349,10 @@ class PearsonResidualMLPModel:
         x_agg, x_skip, cond, _ = self._build_features(meta_query)
         z_std = ((x_agg - self._x_mean) @ self._vt_in.T) / self._z_std
         skip_std = x_skip / self._skip_std
-        x_in_full = np.hstack([z_std, skip_std, cond]).astype(np.float32)
+        parts = [z_std, skip_std, cond]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_query))
+        x_in_full = np.hstack(parts).astype(np.float32)
 
         t_x = torch.from_numpy(x_in_full).to(self._device)
         t_skip = torch.from_numpy(skip_std.astype(np.float32)).to(self._device)
@@ -524,6 +530,9 @@ class SixLinePearsonMLPModel:
             self._line_mean_unit[str(ln)] = v / max(float(np.linalg.norm(v)), 1e-8)
 
         # Train on ALL 6 lines (where >=1 source line is available).
+        if self.use_tg_prior:
+            self._fit_tg_emb(lookup)
+
         y_sc = x_tr[:, context.scored_col_idx].astype(np.float64)
         x_agg, x_skip, cond, has_src = self._build_features(meta_tr)
         x_use = x_agg[has_src]
@@ -544,7 +553,10 @@ class SixLinePearsonMLPModel:
         self._skip_std = np.maximum(np.std(skip_use, axis=0, keepdims=True), 1e-6)
         skip_std = skip_use / self._skip_std
 
-        x_in_full = np.hstack([z_std, skip_std, cond_use]).astype(np.float32)
+        parts = [z_std, skip_std, cond_use]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_use))
+        x_in_full = np.hstack(parts).astype(np.float32)
         skip_f32 = skip_std.astype(np.float32)
         cond_f32 = cond_use.astype(np.float32)
 
@@ -624,7 +636,10 @@ class SixLinePearsonMLPModel:
         x_agg, x_skip, cond, _ = self._build_features(meta_query)
         z_std = ((x_agg - self._x_mean) @ self._vt_in.T) / self._z_std
         skip_std = x_skip / self._skip_std
-        x_in_full = np.hstack([z_std, skip_std, cond]).astype(np.float32)
+        parts = [z_std, skip_std, cond]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_query))
+        x_in_full = np.hstack(parts).astype(np.float32)
 
         t_x = torch.from_numpy(x_in_full).to(self._device)
         t_skip = torch.from_numpy(skip_std.astype(np.float32)).to(self._device)
@@ -716,6 +731,8 @@ class PureAuxResNetModel(SixLinePearsonMLPModel):
         tau_src: float = 30.0,
         extra_line_weight: float = 0.35,
         eps_quantile: float = 0.5,
+        use_tg_prior: bool = False,
+        tg_rank: int = 64,
         seed: int = 42,
     ) -> None:
         super().__init__(
@@ -738,6 +755,46 @@ class PureAuxResNetModel(SixLinePearsonMLPModel):
         self.in_dropout = in_dropout
         self.noise_std = noise_std
         self.mixup_p = mixup_p
+        self.use_tg_prior = use_tg_prior
+        self.tg_rank = tg_rank
+        self._tg_emb: dict[str, np.ndarray] = {}
+        self._tg_dim: int = tg_rank + len(ALL_LINES) + 1
+
+    def _fit_tg_emb(self, lookup: SourceLookup) -> None:
+        x_norm = np.zeros_like(self._x_imp)
+        for line, rows in lookup.line_rows.items():
+            if rows:
+                x_norm[rows], _ = soft_row_normalize(
+                    self._x_imp[rows], eps_quantile=self.eps_quantile
+                )
+        _, s, vt = randomized_svd(
+            x_norm - x_norm.mean(axis=0, keepdims=True),
+            n_components=self.tg_rank,
+            random_state=self.seed,
+        )
+        v_gene = vt.T * np.sqrt(np.maximum(s, 1e-8))[None, :]
+        v_gene = v_gene / np.maximum(np.linalg.norm(v_gene, axis=1, keepdims=True), 1e-8)
+        v_gene = (v_gene - v_gene.mean(axis=0, keepdims=True)) / np.maximum(
+            v_gene.std(axis=0, keepdims=True), 1e-6
+        )
+
+        b_mat = np.column_stack([self._baseline_log[ln] for ln in ALL_LINES])
+        b_mat = (b_mat - b_mat.mean(axis=0, keepdims=True)) / np.maximum(
+            b_mat.std(axis=0, keepdims=True), 1e-6
+        )
+
+        self._tg_emb = {
+            g: np.concatenate([v_gene[col_idx], b_mat[col_idx], [1.0]])
+            for g, col_idx in self._gene_to_col.items()
+        }
+
+    def _build_tg_mat(self, meta_q: pd.DataFrame) -> np.ndarray:
+        out = np.zeros((len(meta_q), self._tg_dim), dtype=np.float64)
+        for i, g in enumerate(meta_q["target_gene"]):
+            v = self._tg_emb.get(str(g))
+            if v is not None:
+                out[i] = v
+        return out
 
     def fit(
         self,
@@ -780,6 +837,9 @@ class PureAuxResNetModel(SixLinePearsonMLPModel):
             v = np.nan_to_num(lm_df.loc[ln].to_numpy(dtype=np.float64), nan=0.0)
             self._line_mean_unit[str(ln)] = v / max(float(np.linalg.norm(v)), 1e-8)
 
+        if self.use_tg_prior:
+            self._fit_tg_emb(lookup)
+
         y_sc = x_tr[:, context.scored_col_idx].astype(np.float64)
         x_agg, x_skip, cond, has_src = self._build_features(meta_tr)
         x_use = x_agg[has_src]
@@ -800,7 +860,10 @@ class PureAuxResNetModel(SixLinePearsonMLPModel):
         self._skip_std = np.maximum(np.std(skip_use, axis=0, keepdims=True), 1e-6)
         skip_std = skip_use / self._skip_std
 
-        x_in_full = np.hstack([z_std, skip_std, cond_use]).astype(np.float32)
+        parts = [z_std, skip_std, cond_use]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_use))
+        x_in_full = np.hstack(parts).astype(np.float32)
         cond_f32 = cond_use.astype(np.float32)
 
         # Target auxiliary SVD across all 6,546 measured genes (line-normalized).
@@ -908,7 +971,10 @@ class PureAuxResNetModel(SixLinePearsonMLPModel):
         x_agg, x_skip, cond, _ = self._build_features(meta_query)
         z_std = ((x_agg - self._x_mean) @ self._vt_in.T) / self._z_std
         skip_std = x_skip / self._skip_std
-        x_in_full = np.hstack([z_std, skip_std, cond]).astype(np.float32)
+        parts = [z_std, skip_std, cond]
+        if self.use_tg_prior:
+            parts.append(self._build_tg_mat(meta_query))
+        x_in_full = np.hstack(parts).astype(np.float32)
 
         t_x = torch.from_numpy(x_in_full).to(self._device)
         t_cond = torch.from_numpy(cond.astype(np.float32)).to(self._device)

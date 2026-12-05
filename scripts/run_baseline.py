@@ -71,7 +71,15 @@ def _build_factory(
         from knockdown.models.residual_mlp import PureAuxResNetModel
 
         return "step11_pure_aux_resnet", "PureAuxResNet", PureAuxResNetModel
-    raise ValueError(f"Unsupported step {step}; expected 0..11.")
+    if step == 13:
+        from knockdown.models.residual_mlp import PureAuxResNetModel
+
+        return (
+            "step13_tg_prior_aux_resnet",
+            "TGPriorAuxResNet",
+            lambda: PureAuxResNetModel(use_tg_prior=True),
+        )
+    raise ValueError(f"Unsupported step {step}; expected 0..11 or 13.")
 
 
 def _format_result(res: SplitResult) -> str:
