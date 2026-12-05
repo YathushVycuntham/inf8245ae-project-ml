@@ -77,16 +77,40 @@ All candidate model families and techniques below are listed neutrally as hypoth
 
 ---
 
-## 4. Exploratory Insights (To Be Populated from `01_eda.ipynb`)
+## 4. Exploratory Insights (Verified from Data Audit & `01_eda.ipynb`)
 
-- *Pending EDA*: Distribution of `n_cells` across lines and correlation with response norm / replicate agreement.
-- *Pending EDA*: Cross-line correlation of identical `target_gene` responses among `K562`, `RPE1`, `Jurkat`, `HepG2`, `HCT116`, and `HEK293T`.
-- *Pending EDA*: Signal-to-noise differences between the `500` scored genes and the remaining `6,046` auxiliary genes.
+- **Exact `(scored_line × target_gene)` partition**: Across the 4 scored lines (`K562`, `RPE1`, `Jurkat`, `HepG2`) and `2,050` unique `target_gene`s (`8,200` total pairs), `4,922` pairs are in `train.parquet` and `3,278` are in `test.csv` (`0` duplicates, `0` train/test overlap, `0` test rows relying solely on `extra_line`s). Test rows have `k_scored ∈ {1: 1,080 (32.9%), 2: 1,502 (45.8%), 3: 696 (21.2%)}`, which our `4,562`-row multi-line Cross-Line CV matches (`1: 1,502 (32.9%), 2: 2,088 (45.8%), 3: 972 (21.3%)`).
+- **`extra_line` (`HCT116`, `HEK293T`) coverage vs. skew**: `90.5%` of `test.csv` rows appear in $\ge 1$ `extra_line` (`86.6%` `HCT116`, `87.9%` `HEK293T`), and `sample_submission.csv` matches the unweighted mean across all 6 lines (`max_abs_diff = 4.95e-6`). However, `extra_line`s make up `42.1%` (`3,575 / 8,497`) of `train.parquet` and have ~2× smaller amplitude (`mean_RMS` `0.061–0.067` vs `0.078–0.161`). Using them **strictly as source predictors (`X`)** (Steps 1–2) or **downweighted (`w_extra = 0.25`)** in ALS (Step 3) captures the signal without cross-lab target skew.
+- **`NaN` decomposition**: `21,595` total `NaN`s = `7,295` self-knockdowns (always `NaN` when `target_gene` is in the `6,546` columns) + `14,300` non-self `NaN`s (driven mainly by 4 non-scored genes completely `NaN` in `HCT116` and `HEK293T`: `ENSG00000112096`, `ENSG00000130723`, `ENSG00000167747`, `ENSG00000196312`).
+- **`n_cells` noise & cross-line structure**: `corr(log10(n_cells), RMS_response)` is negative in all 6 lines (`HCT116`: `-0.558`, `HEK293T`: `-0.600`, `Jurkat`: `-0.440`, `RPE1`: `-0.367`, `K562`: `-0.354`, `HepG2`: `-0.183`). Because `test.csv` omits `n_cells`, `n_cells` is strictly a source-observation reliability weight. Pairwise same-gene Pearson correlations over the 500 scored genes vary substantially (`K562–Jurkat`: `0.420`, `RPE1–HepG2`: `0.417` vs `RPE1–HEK293T`: `0.210`).
 
 ---
 
 ## 5. Validated Findings & Dead Ends
 
-| Date | Exp ID | Hypothesis / Change | CV Scheme | CV Delta | Verdict |
+| Date | Exp ID | Hypothesis / Change | CV Scheme | CV Score (Delta) | Verdict |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *TBD* | | | | | |
+| 2026-12-03 | `EXP-001/002/003` | Step 0: Anchor mean (`extra_lines=none`) | `5fold / 10fold / provided_val` | `0.40510 / 0.40510 / 0.39062` | Anchor (scored-only) |
+| 2026-12-03 | `EXP-004/005/006` | Step 0: Anchor mean (`extra_lines=source_only`) | `5fold / 10fold / provided_val` | `0.43967 / 0.43967 / 0.42902` (`+0.03457` 5f) | Keep `extra_line`s |
+| 2026-12-03 | `EXP-007/008/009` | Step 1: Weighted shrunk mean (`none`) | `5fold / 10fold / provided_val` | `0.41914 / 0.41943 / 0.39821` (`+0.01404` 5f) | Keep |
+| 2026-12-03 | `EXP-010/011/012` | Step 1: Weighted shrunk mean (`source_only`) | `5fold / 10fold / provided_val` | `0.45819 / 0.45832 / 0.44400` (`+0.01852` 5f) | Keep (`SUB-001`) |
+| 2026-12-03 | `EXP-013/014/015` | Step 2: Pairwise Ridge `6,546->500` (`none`) | `5fold / 10fold / provided_val` | `0.59081 / 0.59736 / 0.57778` (`+0.17167` 5f) | Keep |
+| 2026-12-03 | `EXP-016/017/018` | Step 2: Pairwise Ridge `6,546->500` (`source_only`, `alpha>=10`) | `5fold / 10fold / provided_val` | `0.62171 / 0.62573 / 0.61811` (`+0.16352` 5f) | Keep (`SUB-002`) |
+| 2026-12-03 | *Ablation* | Step 2 with `alpha_grid` down to `0.3` | `provided_val` | `0.61540` (`-0.00271` vs `alpha>=10`) | Dead end (LOO overfits `alpha<10`) |
+| 2026-12-03 | `EXP-019/020/021` | Step 3: Masked ALS (`rank=64, reg=20, w_ex=0.25, ab=0.2`) | `5fold / 10fold / provided_val` | `0.59407 / 0.59768 / 0.58813` | Keep for diversity (`SUB-003`) |
+| 2026-12-03 | `EXP-022/023` | Nested OOF Simplex Stack (`Step 1+2+3`, by line, row z-scored) | `5fold / 10fold` | `0.62295 / 0.62670` (LB **`0.63246`**) | Keep (`SUB-004`) |
+| 2026-12-04 | `EXP-024..026` | Step 4: 4-Line Multi-Task Bayesian GP (`Cos+RBF`, heteroscedastic `n_cells`, soft-norm Y) | `5fold / 10fold / provided_val` | `0.63013 / 0.63371 / 0.62361` (`+0.00798` vs Step 2) | Keep (`SUB-005`) |
+| 2026-12-04 | `EXP-027..029` | Step 5: Pairwise Non-Linear Cosine+RBF GP + Bayesian Precision PoE | `5fold / 10fold / provided_val` | `0.61822 / 0.62355 / 0.61227` | Keep for diversity (`SUB-006`) |
+| 2026-12-04 | `EXP-030..032` | Step 6: Latent-Residual LightGBM (top-24 exact-LOO SVD residual modes + bio features) | `5fold / 10fold / provided_val` | `0.59752 / 0.59841 / 0.59652` | Keep (`SUB-008`) |
+| 2026-12-04 | `EXP-035/036` | Step 7: PyTorch Direct-Pearson FiLM Residual MLP (5-seed Deep Ensemble) | `10fold / provided_val` | `0.61958 / 0.60215` (huge stack diversity `+0.00332`!) | Keep (`SUB-007`) |
+| 2026-12-04 | `EXP-033/034` | Step 8: Full 6-Line Multi-Task Bayesian GP (`c_extra=2.5`, `p_cell=1.3`, `Lap+Cos+Poly`) | `10fold / provided_val` | `0.64283 / 0.63272` (`+0.00912` vs Step 4!) | Best single model (`SUB-009`) |
+| 2026-12-04 | `EXP-037` | Level-2 Bayesian Context-Gated Stack (`Steps 2–8`, 7 diverse families) | `10fold` | `0.64869` (`+0.02199` vs `SUB-004`) | Keep (`SUB-010`) |
+| 2026-12-04 | `EXP-038/039` | Step 10: Sharp Pairwise GP (`Lap+Cos+Poly` + Bayesian Precision PoE) | `10fold / provided_val` | `0.62551 / 0.61406` (`+0.00196` vs Step 5) | Keep (`SUB-012`) |
+| 2026-12-04 | `EXP-040/041` | Step 9: 6-Line Direct-Pearson SVD-384 FiLM MLP (`w_extra=0.35`, 5-seed Ensemble) | `10fold / provided_val` | `0.63285 / 0.61666` (`+0.01327` vs Step 7!) | Strongest neural model (`SUB-011`) |
+| 2026-12-04 | `EXP-042` | Level-2 Bayesian Gated Stack (10 models: Steps 2–10 + Kaggle GPU MLP) | `10fold` | `0.65137` (`0.65151` w/ OOF `pred_var`, LB `0.65683`) | Superseded (`SUB-013`, #8 LB) |
+| 2026-12-05 | *NN Ablations* | `skip=none`, `SVD-160+sk500`, `in_drop=0.45`, `hidden_drop=0.15`, `wd=0.07`, `d=1, h=640`, `aux_256(0.20)` + Mixup + Gaussian noise | `provided_val` (2 seeds) | `0.64168` (`+0.02502` vs Step 9 `0.61666`; 55/45 w/ Step 8 = `0.64983`) | Golden config for Step 11 GPU |
+| 2026-12-05 | *Step 11 / 12 GPU* | Kaggle T4 GPU `PureAuxResNet`: Model A `SVD-160+sk500` (80 nets) & Model B `Raw-6546` (50 nets) | `10fold` | **`0.65771`** / **`0.64716`** (`55/45 = 0.66022`) | Best single neural models (`SUB-014`, `SUB-015`) |
+| 2026-12-05 | `EXP-043` | Level-2 Bayesian Gated Stack (all 12 models: Steps 2–12) | `10fold` | `0.66324` (`Static=0.66326`) | Superseded by parsimonious 6-model (`SUB-016`) |
+| 2026-12-05 | `EXP-044` | **Parsimonious 6-Model Gated Stack (`Steps 2, 5, 8, 10, 11, 12`, `l2=0.05`)** | `10fold` | **`0.66335`** (`+0.01198` vs `EXP-042`, LB **`0.66907`**) | **Current Best (`SUB-017`, #4 LB)** |
+| 2026-12-05 | *Prior Ablations* | `+tg_prior_71` (`G_readout[:64]` + 6-line `baseline_expression`) in `PureAuxResNet`; `Pure TargetGene Ridge` | `provided_val` | **`0.64450`** (`+0.00282`; `55/45 w/ Step 8 = 0.65188`, `+0.00205`); `0.28542` | Next Step 13 upgrade; post-hoc `corr_500` & `perline_svd24` hurt |
+| 2026-12-04 | *Ablations* | Pass-through linear/500 skip (`0.578–0.612`), deep `d=3..4` (`0.630–0.632`), high hidden dropout `0.50–0.60` (`0.614–0.619`), `p_std>0`, MSE Level-2 Ridge, 2-Stage Transductive Smoothing, `corr_500` graph smoothing | `provided_val / 10fold` | Degraded vs shallow/wide `d=1, h=640`, `in_drop=0.45`, `skip=none` | Dead ends |

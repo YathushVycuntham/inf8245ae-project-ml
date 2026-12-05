@@ -1,1 +1,16 @@
 sub_id,date,exp_id,filename,cv_pearson,lb_pearson,validated,submitted,notes
+SUB-001,2026-12-03,EXP-012,SUB-001_step1_weighted_mean.csv,0.45819,,True,False,step1_weighted_shrunk_mean_source_only; constant_rows=0
+SUB-002,2026-12-03,EXP-018,SUB-002_step2_cross_line_ridge.csv,0.62171,,True,False,step2_cross_line_ridge_source_only; constant_rows=0
+SUB-003,2026-12-03,EXP-021,SUB-003_step3_masked_als.csv,0.59407,,True,False,step3_masked_als_w0.25_source_only; constant_rows=0
+SUB-004,2026-12-03,EXP-023,SUB-004_oof_stack_step123.csv,0.62670,0.63246,True,True,oof_simplex_stack_step123; constant_rows=0; uploaded as SUB-004_simple_stack.csv
+SUB-005,2026-12-04,EXP-026,SUB-005_step4_multitask_gp.csv,0.63371,,True,False,step4_multitask_bayesian_gp_source_only; constant_rows=0
+SUB-006,2026-12-04,EXP-029,SUB-006_step5_pairwise_kernel_gp.csv,0.61822,,True,False,step5_pairwise_kernel_gp_source_only; constant_rows=0
+SUB-007,2026-12-04,EXP-032,SUB-008_step6_latent_lgbm.csv,0.59752,,True,False,step6_latent_residual_lgbm_source_only; constant_rows=0
+SUB-008,2026-12-04,EXP-034,SUB-009_step8_sixline_gp.csv,0.64283,,True,False,step8_sixline_bayesian_gp_source_only; constant_rows=0
+SUB-009,2026-12-04,EXP-036,SUB-007_step7_local_pearson_mlp.csv,0.61958,,True,False,step7_pearson_mlp_ensemble_source_only; constant_rows=0
+SUB-010,2026-12-04,EXP-037,SUB-010_bayesian_stack_7models.csv,0.64869,,True,False,bayesian_gated_stack_7models; constant_rows=0
+SUB-011,2026-12-04,EXP-039,SUB-012_step10_sharp_pairwise_gp.csv,0.62551,,True,False,step10_sharp_pairwise_gp_source_only; constant_rows=0
+SUB-012,2026-12-04,EXP-041,SUB-011_step9_sixline_mlp.csv,0.63285,,True,False,step9_sixline_pearson_mlp_source_only; constant_rows=0
+SUB-013,2026-12-04,EXP-042,SUB-013_bayesian_stack_v2.csv,0.65137,0.65683,True,True,bayesian_gated_stack_10models; constant_rows=0; ref=59375027
+SUB-014,2026-12-05,EXP-043,SUB-016_bayesian_stack_v3.csv,0.66324,,True,False,bayesian_gated_stack_12models; constant_rows=0
+SUB-015,2026-12-05,EXP-044,SUB-017_bayesian_stack_clean6.csv,0.66335,0.66907,True,True,bayesian_gated_stack_6models; constant_rows=0; ref=59400103

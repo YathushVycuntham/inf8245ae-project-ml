@@ -33,6 +33,7 @@ def get_data_dir(data_dir: str | Path | None = None) -> Path:
         candidates.append(Path(env_dir))
     candidates.extend(
         [
+            KAGGLE_INPUT_ROOT / "competitions" / COMPETITION_SLUG,
             KAGGLE_INPUT_ROOT / COMPETITION_SLUG,
             get_project_root() / "data" / "raw" / COMPETITION_SLUG,
         ]
