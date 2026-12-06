@@ -79,7 +79,11 @@ def _build_factory(
             "TGPriorAuxResNet",
             lambda: PureAuxResNetModel(use_tg_prior=True),
         )
-    raise ValueError(f"Unsupported step {step}; expected 0..11 or 13.")
+    if step == 15:
+        from knockdown.models.bayesian_gp import SubspaceBayesianGPModel
+
+        return "step15_subspace_bayesian_gp", "SubspaceBayesianGP", SubspaceBayesianGPModel
+    raise ValueError(f"Unsupported step {step}; expected 0..11, 13, or 15.")
 
 
 def _format_result(res: SplitResult) -> str:

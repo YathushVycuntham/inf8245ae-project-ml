@@ -476,3 +476,227 @@ class SixLineBayesianGPModel:
             preds[~has_q] = self._y_mean
             self.last_pred_var_[~has_q] = 1.0
         return preds
+
+
+class SubspaceBayesianGPModel(SixLineBayesianGPModel):
+    """Step 15: Orthogonal Subspace Six-Line Bayesian GP (y = c_hat * u_line_mean + y_perp).
+
+    Decomposes both the 6,546-gene source profiles and 500-gene targets orthogonally
+    against each cell line's ``line_mean_response`` axis so pathway similarity kernels
+    are not dominated by the global stress mode, while predicting ``c_hat`` separately.
+    """
+
+    name = "step15_subspace_bayesian_gp"
+
+    def __init__(
+        self,
+        tau_src: float = 30.0,
+        tau_noise: float = 30.0,
+        eps_quantile: float = 0.5,
+        p_cell: float = 1.3,
+        c_extra: float = 2.5,
+        lam: float = 0.35,
+        laplace_gamma: float = 1.2,
+        c_scale: float = 1.2,
+    ) -> None:
+        super().__init__(
+            tau_src=tau_src,
+            tau_noise=tau_noise,
+            eps_quantile=eps_quantile,
+            p_cell=p_cell,
+            c_extra=c_extra,
+            lam=lam,
+            laplace_gamma=laplace_gamma,
+        )
+        self.c_scale = c_scale
+        self._x_imp_perp: np.ndarray = np.zeros((0, 0), dtype=np.float64)
+        self._line_rms_perp: dict[str, float] = {}
+        self._u_lm_6546: dict[str, np.ndarray] = {}
+        self._u_lm_500: dict[str, np.ndarray] = {}
+        self._xp_mean: np.ndarray = np.zeros((1, 0), dtype=np.float64)
+        self._yp_mean: np.ndarray = np.zeros((1, 0), dtype=np.float64)
+        self._c_mean: float = 0.0
+        self._xp_tr_unit: np.ndarray = np.zeros((0, 0), dtype=np.float32)
+        self._alpha_c: np.ndarray = np.zeros(0, dtype=np.float64)
+
+    def _build_both_agg(
+        self, meta_q: pd.DataFrame
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        assert self._lookup is not None
+        n_feat = self._x_imp.shape[1]
+        out_f = np.zeros((len(meta_q), n_feat), dtype=np.float64)
+        out_p = np.zeros((len(meta_q), n_feat), dtype=np.float64)
+        has = np.zeros(len(meta_q), dtype=bool)
+        for i, (t_line, g) in enumerate(zip(meta_q["line"], meta_q["target_gene"])):
+            t_str = str(t_line)
+            nf = np.zeros(n_feat, dtype=np.float64)
+            np_ = np.zeros(n_feat, dtype=np.float64)
+            den = 0.0
+            for r_idx, s_line, nc in self._lookup.by_gene.get(str(g), ()):
+                if s_line == t_str:
+                    continue
+                w_line = 0.85 if s_line in ("HCT116", "HEK293T") else 1.0
+                w = w_line * (nc / (nc + self.tau_src))
+                nf += w * (self._x_imp[r_idx] / self._line_rms[s_line])
+                np_ += w * (self._x_imp_perp[r_idx] / self._line_rms_perp[s_line])
+                den += w
+            if den > 0.0:
+                out_f[i] = nf / den
+                out_p[i] = np_ / den
+                has[i] = True
+        return out_f, out_p, has
+
+    def fit(
+        self,
+        meta_tr: pd.DataFrame,
+        x_tr: np.ndarray,
+        context: ModelContext,
+    ) -> SubspaceBayesianGPModel:
+        lookup = SourceLookup(meta_tr)
+        x_imp = impute_source_matrix(x_tr, fill_values=0.0)
+        for line, rows in lookup.line_rows.items():
+            if not rows:
+                continue
+            sub = x_tr[rows]
+            cnt = np.sum(~np.isnan(sub), axis=0)
+            col_m = np.where(cnt > 0, np.nansum(sub, axis=0) / np.maximum(cnt, 1), 0.0)
+            nan_m = np.isnan(sub)
+            if np.any(nan_m):
+                x_imp[rows] = np.where(nan_m, col_m[None, :], sub)
+
+        self._lookup = lookup
+        self._x_imp = x_imp
+        self._line_rms = {
+            ln: max(float(np.sqrt(np.mean(x_imp[rows] ** 2))), 1e-6)
+            for ln, rows in lookup.line_rows.items()
+            if rows
+        }
+
+        gene_list = list(context.gene_cols)
+        lm_df = context.line_mean_df.set_index("line")[gene_list]
+        sc_idx = context.scored_col_idx
+        self._u_lm_6546, self._u_lm_500 = {}, {}
+        for ln in ALL_LINES:
+            v = np.nan_to_num(lm_df.loc[ln].to_numpy(dtype=np.float64), nan=0.0)
+            vc = v - v.mean()
+            self._u_lm_6546[ln] = vc / max(float(np.linalg.norm(vc)), 1e-8)
+            v5 = v[sc_idx] - v[sc_idx].mean()
+            self._u_lm_500[ln] = v5 / max(float(np.linalg.norm(v5)), 1e-8)
+
+        x_imp_perp = np.zeros_like(x_imp)
+        for ln, rows in lookup.line_rows.items():
+            if not rows:
+                continue
+            u = self._u_lm_6546[ln]
+            sub = x_imp[rows]
+            sub_c = sub - sub.mean(axis=1, keepdims=True)
+            x_imp_perp[rows] = sub_c - np.outer(sub_c @ u, u)
+        self._x_imp_perp = x_imp_perp
+        self._line_rms_perp = {
+            ln: max(float(np.sqrt(np.mean(x_imp_perp[rows] ** 2))), 1e-6)
+            for ln, rows in lookup.line_rows.items()
+            if rows
+        }
+
+        y_sc = x_tr[:, sc_idx].astype(np.float64)
+        self._k_cell = _empirical_all_lines_correlation(y_sc, lookup) ** self.p_cell
+
+        xf_agg, xp_agg, has_src = self._build_both_agg(meta_tr)
+        xf_use, xp_use = xf_agg[has_src], xp_agg[has_src]
+        y_raw = y_sc[has_src]
+        meta_use = meta_tr.loc[has_src].reset_index(drop=True)
+        lines_use = meta_use["line"].to_numpy()
+
+        y_norm = np.zeros_like(y_raw)
+        for ln in ALL_LINES:
+            ml = lines_use == ln
+            if np.any(ml):
+                y_norm[ml], _ = soft_row_normalize(y_raw[ml], eps_quantile=self.eps_quantile)
+        y_norm_c = y_norm - y_norm.mean(axis=1, keepdims=True)
+
+        c_tr = np.zeros(len(meta_use), dtype=np.float64)
+        y_perp = np.zeros_like(y_norm_c)
+        for ln in ALL_LINES:
+            ml = lines_use == ln
+            if np.any(ml):
+                u = self._u_lm_500[ln]
+                c_tr[ml] = y_norm_c[ml] @ u
+                y_perp[ml] = y_norm_c[ml] - np.outer(c_tr[ml], u)
+
+        self._x_mean = np.mean(xf_use, axis=0, keepdims=True)
+        self._xp_mean = np.mean(xp_use, axis=0, keepdims=True)
+        self._yp_mean = np.mean(y_perp, axis=0, keepdims=True)
+        self._c_mean = float(np.mean(c_tr))
+
+        xfc = xf_use - self._x_mean
+        xpc = xp_use - self._xp_mean
+        xfu = (xfc / np.maximum(np.linalg.norm(xfc, axis=1, keepdims=True), 1e-8)).astype(
+            np.float32
+        )
+        xpu = (xpc / np.maximum(np.linalg.norm(xpc, axis=1, keepdims=True), 1e-8)).astype(
+            np.float32
+        )
+        self._x_tr_unit = xfu
+        self._xp_tr_unit = xpu
+
+        line_to_i = {ln: idx for idx, ln in enumerate(ALL_LINES)}
+        li_tr = np.array([line_to_i[str(ln)] for ln in lines_use], dtype=np.int64)
+        self._li_tr = li_tr
+        kc_tr = self._k_cell[np.ix_(li_tr, li_tr)]
+
+        nc = meta_use["n_cells"].to_numpy(dtype=np.float64)
+        ns = 1.0 + self.tau_noise / np.maximum(nc, 1.0)
+        ns = ns / float(np.mean(ns))
+        is_extra = meta_use["extra_line"].to_numpy(dtype=bool)
+        diag_noise = self.lam * np.where(is_extra, self.c_extra * ns, ns)
+
+        kf_tr = kc_tr * self._sharp_kernel(xfu, xfu) + np.diag(diag_noise)
+        kp_tr = kc_tr * self._sharp_kernel(xpu, xpu) + np.diag(diag_noise)
+
+        cf_fac = cho_factor(kf_tr, lower=True, check_finite=False)
+        cp_fac = cho_factor(kp_tr, lower=True, check_finite=False)
+        self._chol = cp_fac[0]
+        self._alpha_c = cho_solve(cf_fac, c_tr - self._c_mean, check_finite=False)
+        self._alpha = cho_solve(cp_fac, y_perp - self._yp_mean, check_finite=False)
+        return self
+
+    def predict(self, meta_query: pd.DataFrame) -> np.ndarray:
+        if self._lookup is None:
+            raise RuntimeError("Model must be fit before calling predict().")
+
+        xf_q, xp_q, has_q = self._build_both_agg(meta_query)
+        xfc = xf_q - self._x_mean
+        xpc = xp_q - self._xp_mean
+        xfu = (xfc / np.maximum(np.linalg.norm(xfc, axis=1, keepdims=True), 1e-8)).astype(
+            np.float32
+        )
+        xpu = (xpc / np.maximum(np.linalg.norm(xpc, axis=1, keepdims=True), 1e-8)).astype(
+            np.float32
+        )
+
+        line_to_i = {ln: idx for idx, ln in enumerate(ALL_LINES)}
+        q_lines = meta_query["line"].to_numpy()
+        li_q = np.array([line_to_i.get(str(ln), 0) for ln in q_lines], dtype=np.int64)
+        kc_q = self._k_cell[np.ix_(li_q, self._li_tr)]
+
+        kf_q = kc_q * self._sharp_kernel(xfu, self._x_tr_unit)
+        kp_q = kc_q * self._sharp_kernel(xpu, self._xp_tr_unit)
+
+        c_hat = self._c_mean + kf_q @ self._alpha_c
+        p_perp = self._yp_mean + kp_q @ self._alpha
+        preds = np.zeros_like(p_perp)
+        for ln in ALL_LINES:
+            ml = q_lines == ln
+            if np.any(ml):
+                u = self._u_lm_500[ln]
+                p_ml = p_perp[ml] - np.outer(p_perp[ml] @ u, u)
+                preds[ml] = p_ml + self.c_scale * np.outer(c_hat[ml], u)
+
+        v = solve_triangular(self._chol, kp_q.T, lower=True, check_finite=False)
+        k_self = np.diag(self._k_cell)[li_q]
+        self.last_pred_var_ = np.maximum(k_self - np.sum(v * v, axis=0), 1e-6)
+
+        if not np.all(has_q):
+            preds[~has_q] = self._yp_mean
+            self.last_pred_var_[~has_q] = 1.0
+        return preds
