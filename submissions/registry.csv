@@ -15,3 +15,5 @@ SUB-013,2026-12-04,EXP-042,SUB-013_bayesian_stack_v2.csv,0.65137,0.65683,True,Tr
 SUB-014,2026-12-05,EXP-043,SUB-016_bayesian_stack_v3.csv,0.66324,,True,False,bayesian_gated_stack_12models; constant_rows=0
 SUB-015,2026-12-05,EXP-044,SUB-017_bayesian_stack_clean6.csv,0.66335,0.66907,True,True,bayesian_gated_stack_6models; constant_rows=0; ref=59400103
 SUB-016,2026-12-05,EXP-045,SUB-020_bayesian_stack_8models.csv,0.66562,0.67034,True,True,bayesian_gated_stack_8models; constant_rows=0; ref=59416664
+SUB-017,2026-12-05,EXP-048,SUB-023_bayesian_stack_5pillar.csv,0.66676,0.67084,True,True,bayesian_gated_stack_5models; constant_rows=0; ref=59419632
+SUB-018,2026-12-05,EXP-049,SUB-024_bayesian_stack_6pillar.csv,0.66702,,True,False,bayesian_gated_stack_6models; constant_rows=0
