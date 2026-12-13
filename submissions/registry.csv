@@ -21,4 +21,13 @@ SUB-019,2026-12-06,EXP-050,SUB-027_bayesian_stack_5pillar_bioaug.csv,0.67139,0.6
 SUB-020,2026-12-09,EXP-051,SUB-030_bayesian_stack_5model_pure_ridge_nn.csv,0.67297,0.67671,True,True,bayesian_gated_stack_5models; constant_rows=0; ref=59604437
 SUB-021,2026-12-11,EXP-052,SUB-034_bayesian_stack_5model_moe_flow.csv,0.67446,,True,False,bayesian_gated_stack_5models; constant_rows=0
 SUB-022,2026-12-11,EXP-053,SUB-035_stack5_moe_flow_plus_a3_xgb.csv,0.67481,0.67884,True,True,level3_a3_tolong_xgb_t25_on_5model_moe_flow; constant_rows=0; ref=59704647
-SUB-023,2026-12-11,EXP-054,SUB-040_curriculum_nodiff_plus_a3_xgb.csv,0.67417,,True,False,curriculum_zero_diffusion_plus_a3_xgb_t25; constant_rows=0
+SUB-023,2026-12-11,EXP-054,SUB-040_curriculum_nodiff_plus_a3_xgb.csv,0.67417,0.67851,True,True,curriculum_zero_diffusion_plus_a3_xgb_t25; constant_rows=0; ref=59724829
+SUB-024,2026-12-12,EXP-055,SUB-041_stack7_plus_l3_xgblgb_t40.csv,0.67495,0.67890,True,True,level3_perline_beta_xgblgb_t40_on_7model_stack; constant_rows=0; ref=59766891
+SUB-025,2026-12-12,EXP-056,SUB-045_step30_cpu_multiview_gp.csv,0.64884,,True,False,step30_multiview_gp_100pct_refit; constant_rows=0
+SUB-026,2026-12-12,EXP-057,SUB-047_curriculum_tri_12m_bankable.csv,0.67706,,True,False,unified_curriculum_3stage_tri_12m_pure_mlp; constant_rows=0
+SUB-027,2026-12-12,EXP-058,SUB-048_curriculum_tri_12m_hybrid_v2.csv,0.67705,,True,False,unified_curriculum_3stage_tri_12m_hybrid_mlp; constant_rows=0
+SUB-028,2026-12-12,EXP-059,SUB-049_curriculum_quad_12m_master.csv,0.67717,0.68194,True,True,unified_curriculum_quad_12m_master_5050; constant_rows=0; corr_SUB040=0.9954; ref=59790325
+SUB-029,2026-12-12,EXP-060,SUB-042_step27_gpu_fitness_moe4.csv,0.66732,,True,False,step27_gpu_fitness_moe4; constant_rows=0
+SUB-030,2026-12-12,EXP-061,SUB-043_step28_gpu_iter_refiner.csv,0.65387,,True,False,step28_gpu_iter_refiner; constant_rows=0
+SUB-031,2026-12-12,EXP-062,SUB-044_step29_gpu_fitness_attn_raw6546.csv,0.66323,,True,False,step29_gpu_fitness_attn_raw6546; constant_rows=0
+SUB-032,2026-12-12,EXP-063,SUB-050_curriculum_6pillar_master.csv,0.67666,0.68106,True,True,unified_curriculum_6pillar_clean_tri; constant_rows=0; report_clean=True; ref=59790312

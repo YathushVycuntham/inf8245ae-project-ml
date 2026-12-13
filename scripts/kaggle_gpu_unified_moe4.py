@@ -266,6 +266,8 @@ def build_per_source_loo_ridge(
     x_tr: np.ndarray,
     x_imp: np.ndarray,
     by_gene: dict[str, dict[str, tuple[int, float]]],
+    x_imp_full: np.ndarray,
+    by_gene_full: dict[str, dict[str, tuple[int, float]]],
     scored_col_idx: np.ndarray,
     scored_genes: list[str],
     alpha_grid: tuple[float, ...] = (10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0),
@@ -303,11 +305,16 @@ def build_per_source_loo_ridge(
             for idx_p, g in enumerate(genes_p):
                 loo_lookup[(s_line, t_line, g)] = loo_z[idx_p].astype(np.float32)
 
-    def pack_ridge(meta_df: pd.DataFrame, is_train: bool) -> np.ndarray:
+    def pack_ridge(
+        meta_df: pd.DataFrame,
+        bg: dict[str, dict[str, tuple[int, float]]],
+        x_src: np.ndarray,
+        is_train: bool,
+    ) -> np.ndarray:
         out = np.zeros((len(meta_df), 6, n_sc), dtype=np.float32)
         for i, (t_line, g) in enumerate(zip(meta_df["line"], meta_df["target_gene"])):
             t_ln, sg = str(t_line), str(g)
-            recs = by_gene.get(sg)
+            recs = bg.get(sg)
             if not recs:
                 continue
             for s_ln, (sr, _) in recs.items():
@@ -317,15 +324,15 @@ def build_per_source_loo_ridge(
                     out[i, a2i[s_ln]] = loo_lookup[(s_ln, t_ln, sg)]
                 elif (s_ln, t_ln) in pair_wb:
                     wp, bp = pair_wb[(s_ln, t_ln)]
-                    pred = x_imp[sr] @ wp + bp
+                    pred = x_src[sr] @ wp + bp
                     pc = pred - float(np.mean(pred))
                     out[i, a2i[s_ln]] = (pc / max(float(np.std(pc)), 1e-8)).astype(np.float32)
         return out
 
     return (
-        pack_ridge(meta_use, is_train=True),
-        pack_ridge(meta_va, is_train=False),
-        pack_ridge(meta_te, is_train=False),
+        pack_ridge(meta_use, by_gene, x_imp, is_train=True),
+        pack_ridge(meta_va, by_gene, x_imp, is_train=False),
+        pack_ridge(meta_te, by_gene_full, x_imp_full, is_train=False),
     )
 
 
@@ -906,6 +913,26 @@ def main() -> None:
     oof_p_list, var_p_list = [], []
     te_p_accum = np.zeros((len(test_df), len(scored_genes)), dtype=np.float64)
 
+    # Full training-pool lookup used STRICTLY for disjoint test.csv inference (zero CV leakage)
+    by_gene_full: dict[str, dict[str, tuple[int, float]]] = {}
+    full_line_rows: dict[str, list[int]] = {ln: [] for ln in ALL_LINES}
+    for r_i, (ln, g, nc) in enumerate(
+        zip(meta_df["line"], meta_df["target_gene"], meta_df["n_cells"])
+    ):
+        s_ln, s_g = str(ln), str(g)
+        full_line_rows[s_ln].append(r_i)
+        by_gene_full.setdefault(s_g, {})[s_ln] = (r_i, float(nc))
+    x_imp_full = np.where(np.isnan(x_all), 0.0, x_all).astype(np.float64)
+    for ln, rows in full_line_rows.items():
+        if not rows:
+            continue
+        sub = x_all[rows]
+        cnt = np.sum(~np.isnan(sub), axis=0)
+        col_m = np.where(cnt > 0, np.nansum(sub, axis=0) / np.maximum(cnt, 1), 0.0)
+        nan_m = np.isnan(sub)
+        if np.any(nan_m):
+            x_imp_full[rows] = np.where(nan_m, col_m[None, :], sub)
+
     for fold_id in range(n_splits):
         tf = time.time()
         va_idx = np.where(folds == fold_id)[0]
@@ -943,6 +970,10 @@ def main() -> None:
         for ln, rows in line_rows.items():
             if rows:
                 x_src_norm[rows] = (x_imp[rows] / line_rms[ln]).astype(np.float32)
+        x_src_norm_full = np.zeros_like(x_imp_full, dtype=np.float32)
+        for ln, rows in full_line_rows.items():
+            if rows:
+                x_src_norm_full[rows] = (x_imp_full[rows] / line_rms[ln]).astype(np.float32)
 
         tg_emb, b_mat, vt_tok = fit_tg_and_tok_basis(
             x_imp, line_rows, baseline_log, tg_rank=64, tok_rank=96, seed=42
@@ -970,12 +1001,12 @@ def main() -> None:
             baseline_log, b_mat, line_mean_unit, u_lm_6546, u_lm_500, tg_emb, gene_to_col,
         )
         te_pack = build_per_source_pack(
-            test_df[query_cols], by_gene, x_imp, line_rms, xm, vt_in, vt_tok, scored_col_idx,
+            test_df[query_cols], by_gene_full, x_imp_full, line_rms, xm, vt_in, vt_tok, scored_col_idx,
             baseline_log, b_mat, line_mean_unit, u_lm_6546, u_lm_500, tg_emb, gene_to_col,
         )
         tr_ridge, va_ridge, te_ridge = build_per_source_loo_ridge(
             meta_use, meta_va, test_df[query_cols], x_tr, x_imp, by_gene,
-            scored_col_idx, scored_genes,
+            x_imp_full, by_gene_full, scored_col_idx, scored_genes,
         )
 
         tk_std = np.maximum(tr_pack[5].std(axis=(0, 1), keepdims=True), 1e-6)
@@ -995,6 +1026,7 @@ def main() -> None:
         t_xm = torch.from_numpy(xm.astype(np.float32)).to(device)
         t_raw_std = torch.from_numpy(raw_std.astype(np.float32)).to(device)
         t_x_src = torch.from_numpy(x_src_norm).to(device)
+        t_x_src_full = torch.from_numpy(x_src_norm_full).to(device)
 
         def agg_svd(pack_slice):
             sz, ssk, sw, srel, sst, stk, sm, _, loh, b3, tg, _ = pack_slice
@@ -1160,7 +1192,7 @@ def main() -> None:
                 swa_net, va_t, t_va_ridge, t_x_src, t_xm, t_raw_std, t_g_out, t_b_line_out, agg_svd
             )
             _, p_te_t, _ = predict_moe4_jackknife(
-                swa_net, te_t, t_te_ridge, t_x_src, t_xm, t_raw_std, t_g_out, t_b_line_out, agg_svd
+                swa_net, te_t, t_te_ridge, t_x_src_full, t_xm, t_raw_std, t_g_out, t_b_line_out, agg_svd
             )
             va_full_seeds.append(p_va_f)
             va_tta_seeds.append(p_va_t)
