@@ -1,0 +1,28 @@
+\section*{2. Linear Foundations, Overparameterization, and Kernel Baselines}
+
+\subsection*{2.1 From Anchor Averages to Pairwise Cross-Line Ridge}
+\noindent Following Lectures~1 and~2, we built a strict sequence of closed-form baselines on \texttt{cross\_line\_10fold}. Averaging all available source profiles directly (\textbf{Step~0}) scores $0.40510$ using scored lines alone and rises to $0.43967$ ($+0.03457$) once \texttt{HCT116} and \texttt{HEK293T} are included as \texttt{source\_only} predictors. Weighting each source line by its empirical cross-line similarity and cell-count reliability $w \propto n_{\mathrm{cells}} / (n_{\mathrm{cells}} + c_0)$ (\textbf{Step~1}) lifts CV to $0.45832$.
+
+\noindent The first major jump comes from replacing averaging with directed linear regression (\textbf{Step~2}). For each of the $6 \times 4$ source-to-target pairs $(s \to t)$, we fit a closed-form Ridge regression from all $6{,}546$ source genes to the $500$ scored genes:
+\begin{equation}
+    \hat{\m{W}}_{s \to t} = \arg\min_{\m{W}} \left\| \m{X}_s \m{W} - \m{Y}_t \right\|_F^2 + \lambda_{s \to t} \|\m{W}\|_F^2.
+    \label{eq:pairwise_ridge}
+\end{equation}
+The penalty $\lambda_{s \to t} \ge 10$ is selected via exact analytical leave-one-out (LOO) error inside each training fold, and predictions from available source lines are combined using inverse-LOO precision weights. This single linear model jumps from $0.45832$ to \textbf{$0.62573$} ($+0.16741$), because expression changes transfer across cell lines through structured linear rotations across all $6{,}546$ genes rather than gene-by-gene copying.
+
+\subsection*{2.2 Double Descent and Why $p \gg n$ Works in Our Favor}
+\noindent Every directed pair $(s \to t)$ operates deep in the overparameterized regime. On \texttt{K562} $\to$ \texttt{RPE1}, for example, there are $n = 392$ shared training knockdowns and $p = 6{,}546$ input genes. When $p > n$, unregularized linear regression has infinitely many zero-error solutions, and the minimum-$L_2$-norm interpolator ($\lambda \to 0^+$) is the standard theoretical baseline from Lecture~2.
+
+\noindent To see how overparameterization behaves empirically on our data, we swept the input gene count $p \in [12, 6{,}546]$ in closed form via SVD across five fixed random gene orderings (Figure~\ref{fig:double_descent}). Near the interpolation threshold $p = n = 392$, the unregularized min-norm fit collapses (validation Pearson drops below $0.07$ and MSE spikes to $6.742$) because inverting a near-singular design matrix amplifies finite-sample noise. Past $p = n$, performance rebounds cleanly into a second descent, reaching $r = 0.5792$ at $p = 6{,}546$ as spreading weights across more features implicitly shrinks the solution norm. Adding exact train-LOO Ridge $L_2$ removes the interpolation crash completely and stays above the unregularized fit everywhere ($r = 0.5805$ at $p = 6{,}546$). Because our problem naturally sits at $p = 6{,}546 \gg n$, this experiment justifies keeping all $6{,}546$ genes with strong $L_2$ regularization rather than discarding features early.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{fig1_double_descent_ridge.png}
+    \caption{Closed-form overparameterization on paired \texttt{K562} $\to$ \texttt{RPE1} knockdowns ($n = 392$, $p_{\max} = 6{,}546$). The unregularized min-norm fit ($\lambda \to 0$) crashes at $p = n$ before rebounding for $p \gg n$, while exact train-LOO Ridge $L_2$ removes the crash and lets us use all $6{,}546$ genes safely.}
+    \label{fig:double_descent}
+\end{figure}
+
+\subsection*{2.3 Matrix Factorization and Multi-View Bayesian Gaussian Processes}
+\noindent Following Lectures~5, 11, and~12, we next explored low-rank matrix factorization and kernel models. Masked Alternating Least Squares (\textbf{Step~3}, rank $64$, $w_{\text{extra}} = 0.25$) reached $0.59768$ CV and lifted our first stacked submission (\texttt{SUB-004}) to $0.62670$ CV ($0.63246$ Public LB). Moving to heteroscedastic Gaussian Processes with $n_{\mathrm{cells}}$-dependent observation variance $\sigma_i^2 \propto n_{\mathrm{cells}, i}^{-p_{\mathrm{cell}}}$ raised CV to $0.64283$ (\textbf{Step~8}) and $0.64346$ (\textbf{Step~15}) using a composite Laplacian + Cosine + Polynomial kernel.
+
+\noindent Because GPs offer genuine non-parametric diversity alongside neural networks, we later built a clean, single non-neural kernel pillar (\textbf{Step~30, \texttt{MultiViewProductKernelGP}}). It combines full and $\vect{u}_l$-orthogonalized source views with an exact LOO-Ridge product interaction kernel, a shrinkage LOO-Ridge prior mean $m(\vect{x}) = \gamma \beta_l \hat{\vect{y}}_{\mathrm{Ridge}}$ (Rasmussen \& Williams, Eq.~2.27), and per-line target centering. \textbf{Step~30} jumped by $+0.00538$ over \textbf{Step~15} to \textbf{$0.64884$ CV}, earning $12$--$15\%$ Level-2 weight on \texttt{K562}, \texttt{RPE1}, and \texttt{HepG2} inside our final 6-pillar model.

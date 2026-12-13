@@ -1,0 +1,28 @@
+\section*{3. Error-Driven Neural Architectures and Data Augmentation}
+
+\subsection*{3.1 Direct-Pearson ResNets and Leak-Free SVD Readout Priors}
+\noindent Early neural networks trained on MSE or equipped with raw pass-through skips scored only $0.578$--$0.612$ on \texttt{provided\_val}, well behind our kernel baselines. Controlled ablations aligned with Lectures~5--7 and Assignment~3 Part~A identified four changes that turned neural networks into our strongest family. First, optimizing direct row-wise masked Pearson loss (using the corrected per-entry reduction axis from Assignment~3) alongside a denoised $256$-dimensional SVD auxiliary reconstruction head ($\lambda_{\mathrm{aux}} = 0.20$) aligned training with $\mathrm{m1}$ while retaining full-transcriptome supervision. Second, shallow and wide capacity ($d = 1, h = 640$) with heavy input dropout ($p_{\mathrm{in}} = 0.45$), moderate hidden dropout ($p_h = 0.15$), weight decay ($0.07$), and no raw skip connection beat deeper $d = 3$--$4$ MLPs by over $+0.010$ CV because high-dimensional Perturb-seq inputs overfit rapidly with depth.
+
+\noindent Training two complementary input views on T4 GPU---denoised per-line SVD-$160$ + $500$ scored genes (\textbf{Step~11}: $0.65771$ CV) and uncompressed $6{,}546$-gene vectors (\textbf{Step~12}: $0.64716$ CV)---lifted our $6$-model stack (\texttt{SUB-017}) to $0.66335$ CV and $0.66907$ Public LB. Next, we added a leak-free target-gene prior (\texttt{tg\_prior\_71}) built inside each fold from the top-$64$ right singular vectors of the training response matrix plus the gene's $6$-line \texttt{baseline\_expression.csv} profile. Adding \texttt{tg\_prior\_71} (\textbf{Step~13}) beat \textbf{Step~11} on $10/10$ folds ($0.66021$ CV), lifting \texttt{SUB-020} to $0.66562$ CV ($0.67034$ Public LB).
+
+\subsection*{3.2 Residual PC1 Diagnosis and Explicit Subspace Head}
+\noindent After reaching $0.66021$ CV with \textbf{Step~13}, we ran an empirical SVD audit on its out-of-fold prediction residuals to locate where accuracy was still lost. Across all four scored lines, the top principal component of standardized residuals aligned almost identically with the unit-normalized subtracted line mean $\vect{u}_l = \mathrm{unit}(\text{line\_mean\_response}_l)$, with $|\cos(\mathrm{Res\,PC1}_l, \vect{u}_l)| \in [0.922, 0.993]$ ($0.993$ on \texttt{RPE1} and $0.983$ on \texttt{HepG2}).
+
+\noindent Inspecting hard \texttt{RPE1} errors ($r < 0.35$, mean $r = -0.021$) exposed the exact failure mode (Figure~\ref{fig:diag_pc1_subspace}A). On $86.3\%$ of those hard entries, the model predicted the wrong sign along the single $1$D coordinate $c = \tilde{\vect{y}}^\T \vect{u}_{\mathrm{RPE1}}$ (compared to $7.4\%$ on normal rows), whereas the remaining $499$ orthogonal dimensions kept positive correlation ($r_\perp = 0.376$). Replacing only that single scalar projection with its oracle value raised \texttt{RPE1} Pearson by $+0.0976$ ($0.6905 \to 0.7880$).
+
+\noindent Driven directly by this diagnosis, we decomposed the network output into an explicit $1$D line-mean head plus orthogonal residual, $\hat{\vect{y}} = \hat{c}\,\vect{u}_l + \hat{\vect{y}}_\perp$, paired with a $6$-line \textbf{Cross-Line Attention} encoder (\textbf{Step~16}). Standalone CV rose to $0.66264$ (\texttt{RPE1}: $0.6905 \to 0.6962$; Figure~\ref{fig:diag_pc1_subspace}B), pushing our $5$-pillar stack (\texttt{SUB-023}) to $0.66676$ CV and $0.67084$ Public LB.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{fig_diag_pc1_subspace.png}
+    \caption{Residual PCA diagnosis and resulting architectural fix. (A) On \texttt{RPE1}, $86.3\%$ of hard \texttt{Step~13} failures ($r < 0.35$) flip sign along residual PC1 ($\vect{u}_{\mathrm{RPE1}}$) while retaining $r_\perp = 0.376$ in the orthogonal $499$-D subspace ($1$D oracle lift $+0.0976$). (B) Adding the explicit $\vect{u}_l$ subspace head and Cross-Attention (\texttt{Step~16}), followed by data augmentation (\texttt{Step~17}), yields the largest improvement precisely on \texttt{RPE1} ($+0.0106$).}
+    \label{fig:diag_pc1_subspace}
+\end{figure}
+
+\subsection*{3.3 Empirical Data Augmentation (Lecture 10)}
+\noindent Because $78.7\%$ of test queries provide only $k_{\mathrm{scored}} \in \{1, 2\}$ scored source lines (Appendix~B, Figure~\ref{fig:cv_bioaug}A), standard training over-relies on dense multi-line combinations. Guided by Lecture~10, we introduced two data-matched augmentations (\textbf{BioAug}):
+\begin{enumerate}
+    \item \textbf{Source-Line Subset Dropout ($p = 0.55$):} Randomly mask subsets of observed source lines during training while keeping at least one line active, forcing every network to train under test-like sparsity.
+    \item \textbf{Top-$20$ Nearest-Neighbor Mixup:} Within each cell line, interpolate training pairs only among each perturbation's top-$20$ cosine neighbors in training-fold source space so mixed targets stay locally consistent.
+\end{enumerate}
+\noindent On $10$-fold CV, \textbf{BioAug} raised \texttt{Raw-6546} by $+0.01523$ (\textbf{Step~14} $0.64802 \to$ \textbf{Step~18} $0.66325$) and \texttt{CrossLineAttn} by $+0.00341$ (\textbf{Step~16} $0.66264 \to$ \textbf{Step~17} $0.66605$), with the largest gains appearing on sparse $k = 1$ queries (Appendix~B, Figure~\ref{fig:cv_bioaug}B). Adding \textbf{Steps~17--18} lifted our $5$-pillar stack (\texttt{SUB-027}) by $+0.00463$ CV to $0.67139$ ($0.67616$ Public LB), while our pure Ridge + neural stack (\texttt{SUB-030}) reached $0.67297$ CV ($0.67671$ Public LB).

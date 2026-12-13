@@ -1,0 +1,60 @@
+\section*{Appendix A. Early-Stage Data Audit}
+\noindent Figure~\ref{fig:eda_lines_corr} supports the empirical audit in Section~1.2, showing both the $\sim 2\times$ amplitude shift of \texttt{extra\_line}s (\texttt{HCT116}, \texttt{HEK293T}) with negative $n_{\mathrm{cells}}$ noise correlations in every line, and the asymmetric $6 \times 6$ cross-line same-gene Pearson correlations.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{fig0_eda_lines_and_corr.png}
+    \caption{Early-stage data audit. (A) Per-entry response RMS over the $500$ scored genes reveals smaller amplitudes in \texttt{extra\_line}s and negative correlation $r_n = \mathrm{corr}(\log_{10} n_{\mathrm{cells}}, \mathrm{RMS})$ across all six lines. (B) Mean same-gene cross-line Pearson correlation highlights uneven pairwise transfer.}
+    \label{fig:eda_lines_corr}
+\end{figure}
+
+\section*{Appendix B. Validation Alignment and Data Augmentation}
+\noindent Figure~\ref{fig:cv_bioaug} verifies that our deterministic \texttt{cross\_line\_10fold} split matches the exact $k_{\mathrm{scored}}$ distribution of \texttt{test.csv} (Section~1.3) and breaks down the $10$-fold CV gain of \textbf{BioAug} (Section~3.3) across $k_{\mathrm{scored}} \in \{1, 2, 3\}$.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{fig_diag_cv_and_bioaug.png}
+    \caption{Validation alignment and data augmentation stratification. (A) Exact match of $k_{\mathrm{scored}} \in \{1, 2, 3\}$ between \texttt{cross\_line\_10fold} and \texttt{test.csv}. (B) Pairing Source-Line Subset Dropout with Top-$20$ Nearest-Neighbor Mixup lifts both neural families across all sparsity levels, peaking on sparse $k = 1$ queries.}
+    \label{fig:cv_bioaug}
+\end{figure}
+
+\section*{Appendix C. Meta-Learning Diagnostics and Full Milestone Log}
+\noindent Figure~\ref{fig:moe_and_xgb} details the 6-pillar Level-2 per-line simplex weights, the strict gene-disjoint \texttt{DynBeta} scaling curve ($0\%$ target-gene overlap), and the top Stage-3 split gains discussed in Section~4. Table~\ref{tab:full_progression} records all verified strictly in-syllabus milestones from our experiment and submission registries.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{fig4_moe_weights_and_a3_xgb.png}
+    \caption{Six-pillar meta-learning and Assignment-3 residual boosting diagnostics. (A) Learned Level-2 per-line simplex weights across our six clean pillars. (B) Strict gene-disjoint $10$-fold CV curve for \texttt{DynBeta} XGBoost across $t \in [0, 200]$ and final Tri-Family blend ($0.67666$). (C) Top split-gain features on unseen genes led by categorical \texttt{gene} ($36.1\%$), \texttt{source\_mean} ($11.2\%$), and \texttt{tg\_family} ($6.0\%$).}
+    \label{fig:moe_and_xgb}
+\end{figure}
+
+\begin{table}[htbp]
+    \centering
+    \caption{Verified strictly in-syllabus progression on \texttt{cross\_line\_10fold} CV and Kaggle Public LB.}
+    \label{tab:full_progression}
+    \footnotesize
+    \setlength{\tabcolsep}{3.2pt}
+    \begin{tabular}{llccc}
+        \toprule
+        ID & Model / Milestone (Curriculum Link) & 10f CV & Public LB & Role \\
+        \midrule
+        \texttt{Step 0}  & Anchor mean, \texttt{source\_only} (Lec 1) & 0.43967 & --- & Baseline \\
+        \texttt{Step 1}  & $n_{\mathrm{cells}}$-shrunk weighted mean (Lec 1--2) & 0.45832 & --- & Baseline \\
+        \texttt{Step 2}  & Pairwise Cross-Line Ridge $6{,}546 \to 500$ (Lec 2) & 0.62573 & --- & Pillar 1 (Linear) \\
+        \texttt{SUB-004} & Simplex Stack: Steps 1--3 (Lec 5, 9) & 0.62670 & 0.63246 & Submitted \\
+        \texttt{Step 8}  & 6-Line Heteroscedastic GP (Lec 11--12) & 0.64283 & --- & Kernel bench. \\
+        \texttt{Step 30} & Multi-View Product-Kernel GP (Lec 11--12) & 0.64884 & --- & Pillar 2 (Kernel) \\
+        \texttt{SUB-013} & Gated Stack v2: Steps 2--10 (10 models) & 0.65137 & 0.65683 & Submitted \\
+        \texttt{SUB-017} & Clean 6-Model Stack + PureAux ResNets (Lec 5--7) & 0.66335 & 0.66907 & Submitted \\
+        \texttt{SUB-020} & 8-Model Stack + \texttt{tg\_prior\_71} SVD Readout & 0.66562 & 0.67034 & Submitted \\
+        \texttt{SUB-023} & 5-Pillar Stack + \texttt{CrossLineAttn} \& $\vect{u}_l$ Head & 0.66676 & 0.67084 & Submitted \\
+        \texttt{SUB-027} & 5-Pillar Stack + \texttt{BioAug} ResNets (Lec 10) & 0.67139 & 0.67616 & Submitted \\
+        \texttt{SUB-030} & Pure Ridge+NN 5-Model Stack (zero GPs) & 0.67297 & 0.67671 & Submitted \\
+        \texttt{Step 21} & Standalone \texttt{UnifiedMoEResNet} (3 experts) & 0.66955 & --- & Pillar 5 (MoE-3) \\
+        \texttt{Step 26} & Standalone \texttt{Unified4ExpertMoE} (4 experts) & 0.66981 & --- & Pillar 6 (MoE-4) \\
+        \texttt{SUB-040} & Core 5-Model Stack + Global-$\beta$ A3 XGB ($t=25$) & 0.67417 & 0.67851 & Submitted \\
+        \texttt{SUB-050} & \textbf{6 Clean Pillars + 3-Stage \texttt{DynBeta} Tri-Family} & 0.67666 & 0.68106 & \textbf{Primary Model} \\
+        \texttt{SUB-049} & 12-Model Scaling + 3-Stage Quad Meta-Blend & \textbf{0.67717} & \textbf{0.68194} & \textbf{\#1 LB Peak} \\
+        \bottomrule
+    \end{tabular}
+\end{table}

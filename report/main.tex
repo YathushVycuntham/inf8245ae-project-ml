@@ -1,59 +1,105 @@
-\documentclass[11pt]{article}
+\documentclass[12pt,a4paper]{article}
+
+% --- Essential Packages (matched to Assignment 3 layout) ---
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage{amsmath,amssymb}
+\usepackage[english]{babel}
+\usepackage{amsmath, amssymb, amsfonts}
 \usepackage{booktabs}
 \usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
 \usepackage{hyperref}
+
+\geometry{margin=2.5cm}
+
+\lstset{
+    language=Python,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue},
+    stringstyle=\color{red},
+    commentstyle=\color{green!60!black},
+    frame=single,
+    breaklines=true,
+    showstringspaces=false
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black,
+    plainpages=false
+}
+
+% --- Math Macros (matched to Assignment 3) ---
+\newcommand{\m}[1]{\mathbf{#1}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\grad}[1]{\nabla_{#1}}
+\newcommand{\hess}[1]{\nabla^2_{#1}}
+\newcommand{\T}{\top}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\R}{\mathbb{R}}
 
 \graphicspath{{images/}}
 
-\title{INF8245AE Project Report: Predicting Perturb-seq Knockdown Responses}
-\author{Team Members}
-\date{Fall 2026}
-
 \begin{document}
-\maketitle
+\sloppy
 
-\section*{Problem Formulation and Metric}
-\begin{itemize}
-  \item Task: predict post-CRISPRi differential expression across $500$ scored genes for held-out $(\text{cell line}, \text{target gene})$ pairs across four scored lines (K562, RPE1, Jurkat, HepG2).
-  \item Response definition: centred $\log(1 + \text{CP10K})$ change relative to line controls, with per-line mean response subtracted.
-  \item Evaluation metric: mean entry-wise Pearson correlation over the $500$ scored genes, excluding the knocked-down gene when present in the scored set.
-\end{itemize}
+% --- Title Page (matched to Assignment 3) ---
+\begin{titlepage}
+    \centering
 
-\section*{Exploratory Data Analysis}
-\begin{itemize}
-  \item Summarize cell-line sample counts, gene coverage, \texttt{extra\_line} (HCT116, HEK293T) distribution shift, and \texttt{n\_cells} pooling variance here.
-\end{itemize}
+    % Place school/course logo at report/images/logo.png to display automatically
+    \IfFileExists{images/logo.png}{%
+        \includegraphics[width=0.75\textwidth]{logo.png}%
+    }{%
+        \vspace*{2.2cm}%
+    }
 
-\section*{Validation Strategy}
-\begin{itemize}
-  \item Document alignment between local validation splits (provided \texttt{fold} vs.\ custom cross-validation) and the test split structure.
-  \item Ensure all preprocessing, dimensionality reduction, and feature selection steps are fit strictly inside training folds.
-\end{itemize}
+    \vspace{3.0cm}
 
-\section*{Modeling Approaches and Experimental Path}
-\begin{itemize}
-  \item Summarize candidate model families explored, feature representations, uncertainty/calibration handling, and ensembling/stacking decisions chronologically.
-\end{itemize}
+    {\LARGE \textbf{Predicting Perturb-seq Knockdown Responses Across Cell Lines}} \\
+    \vspace{0.6cm}
+    {\Large INF8245AE -- Machine Learning (Final Project Report)} \\
 
-\section*{Results and Ablations}
-\begin{table}[h]
-  \centering
-  \begin{tabular}{llcc}
-    \toprule
-    Exp ID & Model / Configuration & Local CV Pearson & Public LB Pearson \\
-    \midrule
-    EXP-000 & Sample baseline (cross-line mean) & -- & -- \\
-    \bottomrule
-  \end{tabular}
-  \caption{Summary of experimental progression.}
-\end{table}
+    \vspace{1.2cm}
 
-\section*{Discussion and Conclusion}
-\begin{itemize}
-  \item Key findings, error analysis across cell lines and perturbation types, and limitations.
-\end{itemize}
+    \textbf{Presented to:} David Heurtel-Depeiges \\
+    \vspace{0.3cm}
+    \textbf{Kaggle Team:} Babbage (\#1 Public LB: $0.68194$)
+
+    \vfill
+
+    % TODO: Add teammate names if applicable
+    \textbf{Student:} Yathush Vycuntham \\
+    \textbf{Date:} December 2026 \\
+
+    \vspace{3.5cm}
+\end{titlepage}
+
+% --- Abstract ---
+\begin{abstract}
+\noindent We predict post-CRISPRi transcriptional responses across $500$ scored genes in four target cell lines (\texttt{K562}, \texttt{RPE1}, \texttt{Jurkat}, \texttt{HepG2}) using only the competition data and methods strictly within INF8245AE Lectures~1--12 and Assignment~3. Because we approach this task without prior domain knowledge in molecular biology, every modeling choice comes directly from empirical measurements on the data matrices and from course theory. Starting from a reproducible 5-fold and 10-fold cross-validation harness adapted from our MTH3302 workflow, we move step by step from closed-form pairwise Ridge regression ($p = 6{,}546 \gg n = 392$) and a multi-view product-kernel Bayesian Gaussian Process through SVD readout priors, residual PC1 sign-flip decomposition, source-sparsity data augmentation, isolated-trunk Mixture-of-Experts networks, and a 3-stage meta-pipeline combining an exact-Pearson $1$D subspace fix with dynamic-margin (\texttt{DynBeta}) Assignment-3 residual boosting. Our primary parsimonious 6-pillar model (\texttt{SUB-050}) reaches $0.67666$ nested $10$-fold CV, holds bit-for-bit at $0.67666$ under a strict gene-disjoint audit, and scores $0.68106$ Public LB ($+0.00215$ ahead of \#2). Scaling the same pipeline to $12$ overlapping base models to maximize the leaderboard (\texttt{SUB-049}) reaches $0.67717$ CV and \textbf{$0.68194$ Public LB (\#1 overall)}, with $12/12$ monotonic CV-to-LB progression ($r = 0.9994$). We analyze why the 12-model ensemble introduces redundancy and weaker intermediate stages, and why we favor the 6-pillar model for explainability alongside an empirical $n_{\mathrm{cells}}$ noise-ceiling stopping analysis.
+\end{abstract}
+
+\vspace{0.4cm}
+
+% --- Main Body ---
+\input{sections/01_problem_eda}
+\input{sections/02_linear_theory}
+\input{sections/03_diagnostics_neural}
+\input{sections/04_moe_stacking_xgb}
+\input{sections/05_extension_results}
+\input{sections/06_conclusion}
+
+% --- Appendix ---
+\newpage
+\appendix
+\input{sections/appendix}
 
 \end{document}
