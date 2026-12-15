@@ -1,28 +1,47 @@
-\section*{3. Error-Driven Neural Architectures and Data Augmentation}
+\section{Results}
+\label{sec:results}
 
-\subsection*{3.1 Direct-Pearson ResNets and Leak-Free SVD Readout Priors}
-\noindent Early neural networks trained on MSE or equipped with raw pass-through skips scored only $0.578$--$0.612$ on \texttt{provided\_val}, well behind our kernel baselines. Controlled ablations aligned with Lectures~5--7 and Assignment~3 Part~A identified four changes that turned neural networks into our strongest family. First, optimizing direct row-wise masked Pearson loss (using the corrected per-entry reduction axis from Assignment~3) alongside a denoised $256$-dimensional SVD auxiliary reconstruction head ($\lambda_{\mathrm{aux}} = 0.20$) aligned training with $\mathrm{m1}$ while retaining full-transcriptome supervision. Second, shallow and wide capacity ($d = 1, h = 640$) with heavy input dropout ($p_{\mathrm{in}} = 0.45$), moderate hidden dropout ($p_h = 0.15$), weight decay ($0.07$), and no raw skip connection beat deeper $d = 3$--$4$ MLPs by over $+0.010$ CV because high-dimensional Perturb-seq inputs overfit rapidly with depth.
+\paragraph{Method progression and monotonic CV--LB tracking.} Table~\ref{tab:methods} summarizes all major methods implemented across linear, factorization, kernel, neural, MoE, and multi-stage stacking families, and Figure~\ref{fig:cv_lb_progression} tracks our full climb. Across all $12$ Kaggle submissions, nested $10$-fold CV tracks the Public LB monotonically ($r = 0.9994$, mean offset $+0.0046$, zero regressions). Our parsimonious 6-pillar model (\texttt{SUB-050}) reaches $0.67666$ CV and $0.68106$ Public LB (\texttt{K562}: $0.7351$, \texttt{RPE1}: $0.7097$, \texttt{Jurkat}: $0.5994$, \texttt{HepG2}: $0.6625$), outperforming the next closest team outside the top two by $+0.00138$. Scaling the identical 3-stage pipeline to $12$ accumulated base models (\texttt{SUB-049}) reaches $0.67717$ CV and \textbf{$0.68194$ Public LB (\#1 overall)}.
 
-\noindent Training two complementary input views on T4 GPU---denoised per-line SVD-$160$ + $500$ scored genes (\textbf{Step~11}: $0.65771$ CV) and uncompressed $6{,}546$-gene vectors (\textbf{Step~12}: $0.64716$ CV)---lifted our $6$-model stack (\texttt{SUB-017}) to $0.66335$ CV and $0.66907$ Public LB. Next, we added a leak-free target-gene prior (\texttt{tg\_prior\_71}) built inside each fold from the top-$64$ right singular vectors of the training response matrix plus the gene's $6$-line \texttt{baseline\_expression.csv} profile. Adding \texttt{tg\_prior\_71} (\textbf{Step~13}) beat \textbf{Step~11} on $10/10$ folds ($0.66021$ CV), lifting \texttt{SUB-020} to $0.66562$ CV ($0.67034$ Public LB).
-
-\subsection*{3.2 Residual PC1 Diagnosis and Explicit Subspace Head}
-\noindent After reaching $0.66021$ CV with \textbf{Step~13}, we ran an empirical SVD audit on its out-of-fold prediction residuals to locate where accuracy was still lost. Across all four scored lines, the top principal component of standardized residuals aligned almost identically with the unit-normalized subtracted line mean $\vect{u}_l = \mathrm{unit}(\text{line\_mean\_response}_l)$, with $|\cos(\mathrm{Res\,PC1}_l, \vect{u}_l)| \in [0.922, 0.993]$ ($0.993$ on \texttt{RPE1} and $0.983$ on \texttt{HepG2}).
-
-\noindent Inspecting hard \texttt{RPE1} errors ($r < 0.35$, mean $r = -0.021$) exposed the exact failure mode (Figure~\ref{fig:diag_pc1_subspace}A). On $86.3\%$ of those hard entries, the model predicted the wrong sign along the single $1$D coordinate $c = \tilde{\vect{y}}^\T \vect{u}_{\mathrm{RPE1}}$ (compared to $7.4\%$ on normal rows), whereas the remaining $499$ orthogonal dimensions kept positive correlation ($r_\perp = 0.376$). Replacing only that single scalar projection with its oracle value raised \texttt{RPE1} Pearson by $+0.0976$ ($0.6905 \to 0.7880$).
-
-\noindent Driven directly by this diagnosis, we decomposed the network output into an explicit $1$D line-mean head plus orthogonal residual, $\hat{\vect{y}} = \hat{c}\,\vect{u}_l + \hat{\vect{y}}_\perp$, paired with a $6$-line \textbf{Cross-Line Attention} encoder (\textbf{Step~16}). Standalone CV rose to $0.66264$ (\texttt{RPE1}: $0.6905 \to 0.6962$; Figure~\ref{fig:diag_pc1_subspace}B), pushing our $5$-pillar stack (\texttt{SUB-023}) to $0.66676$ CV and $0.67084$ Public LB.
-
-\begin{figure}[htbp]
+\begin{table}[t]
     \centering
-    \includegraphics[width=\textwidth]{fig_diag_pc1_subspace.png}
-    \caption{Residual PCA diagnosis and resulting architectural fix. (A) On \texttt{RPE1}, $86.3\%$ of hard \texttt{Step~13} failures ($r < 0.35$) flip sign along residual PC1 ($\vect{u}_{\mathrm{RPE1}}$) while retaining $r_\perp = 0.376$ in the orthogonal $499$-D subspace ($1$D oracle lift $+0.0976$). (B) Adding the explicit $\vect{u}_l$ subspace head and Cross-Attention (\texttt{Step~16}), followed by data augmentation (\texttt{Step~17}), yields the largest improvement precisely on \texttt{RPE1} ($+0.0106$).}
-    \label{fig:diag_pc1_subspace}
-\end{figure}
+    \caption{Left: progression across all implemented method families (\texttt{cross\_line\_10fold} CV and Kaggle Public LB). Right: key hyperparameter and architectural ablations.}
+    \label{tab:methods}
+    \resizebox{\textwidth}{!}{%
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{llcc@{\hspace{14pt}}llc}
+        \toprule
+        ID & Model / Family & 10f CV & Pub.\ LB & Ablation / Hyperparam. & Variant & CV $\Delta$ / Score \\
+        \midrule
+        \texttt{Step 0}  & Anchor mean (\texttt{source\_only}) & 0.43967 & --- & \texttt{extra\_line} use & \texttt{source\_only} vs.\ \texttt{none} & $+0.0284$ (Step 2) \\
+        \texttt{Step 1}  & $n_{\mathrm{cells}}$-weighted mean & 0.45832 & --- & ResNet depth (\texttt{val}) & $d=1, h=640$ vs.\ $d=3$--$4$ & $0.6417$ vs.\ $0.631$ \\
+        \texttt{Step 2}  & Pairwise Ridge ($6{,}546\!\to\!500$) & 0.62573 & --- & Skip connection & \texttt{skip=none} vs.\ linear & $0.6417$ vs.\ $0.600$ \\
+        \texttt{Step 3}  & Masked ALS (rank $64$) & 0.59768 & --- & Dropout (\texttt{val}) & $p_{\mathrm{in}}=0.45$ vs.\ $p_h=0.55$ & $0.6417$ vs.\ $0.616$ \\
+        \texttt{SUB-004} & Simplex Stack (Steps 1--3) & 0.62670 & 0.63246 & BioAug (10f) & Raw-6546 / CrossAttn & $+0.0152$ / $+0.0034$ \\
+        \texttt{Step 8}  & 6-Line Heteroscedastic GP & 0.64283 & --- & MoE fusion (\texttt{val}) & Isolated trunks vs.\ concat & $0.6696$ vs.\ $0.6316$ \\
+        \texttt{Step 30} & Multi-View Product GP & 0.64884 & --- & Loss weight (10f) & $\frac{n}{n+30}$ vs.\ $0.45$ floor & $0.6698$ vs.\ $0.6673$ \\
+        \texttt{SUB-017} & 6m Stack + PureAux ResNets & 0.66335 & 0.66907 & Stage-3 margin & Unscaled $1.0\tilde{p}$ & $-0.00203$ (0/10) \\
+        \texttt{SUB-023} & 5m Stack + CrossAttn \& $\vect{u}_l$ & 0.66676 & 0.67084 & Stage-3 margin & Global $\beta$ / Per-line $\beta_l$ & $+0.00035$ / $+0.00041$ \\
+        \texttt{SUB-027} & 5m Stack + BioAug ResNets & 0.67139 & 0.67616 & Stage-3 margin & \texttt{DynBeta} $\hat{\beta}_i$ ($t=200$) & $+0.00181$ (10/10) \\
+        \texttt{Step 21} & UnifiedMoE-3 (standalone) & 0.66955 & --- & Stage-3 GBDT & Pooled vs.\ per-line & $0.6763$ vs.\ $0.6750$ \\
+        \texttt{Step 26} & UnifiedMoE-4 (standalone) & 0.66981 & --- & Stage-3 depth & \texttt{max\_depth}=4 vs.\ 5 & $0.6763$ vs.\ $0.6759$ \\
+        \texttt{SUB-040} & 5m Stack + Global-$\beta$ XGB & 0.67417 & 0.67851 & Gene-disjoint audit & 0\% gene overlap (Tri) & $0.67666$ (exact) \\
+        \texttt{SUB-050} & \textbf{6 Pillars + \texttt{DynBeta} Tri} & 0.67666 & 0.68106 & 6m vs.\ 12m (S1/S2) & \texttt{SUB-050} beats \texttt{SUB-049} & $+0.00014$ / $+0.00019$ \\
+        \texttt{SUB-049} & 12m Max + \texttt{DynBeta} Quad & \textbf{0.67717} & \textbf{0.68194} & 6m vs.\ 12m (Final) & Variance smoothing & $+0.00051$ CV \\
+        \bottomrule
+    \end{tabular}}
+    \vspace{-0.15cm}
+\end{table}
 
-\subsection*{3.3 Empirical Data Augmentation (Lecture 10)}
-\noindent Because $78.7\%$ of test queries provide only $k_{\mathrm{scored}} \in \{1, 2\}$ scored source lines (Appendix~B, Figure~\ref{fig:cv_bioaug}A), standard training over-relies on dense multi-line combinations. Guided by Lecture~10, we introduced two data-matched augmentations (\textbf{BioAug}):
-\begin{enumerate}
-    \item \textbf{Source-Line Subset Dropout ($p = 0.55$):} Randomly mask subsets of observed source lines during training while keeping at least one line active, forcing every network to train under test-like sparsity.
-    \item \textbf{Top-$20$ Nearest-Neighbor Mixup:} Within each cell line, interpolate training pairs only among each perturbation's top-$20$ cosine neighbors in training-fold source space so mixed targets stay locally consistent.
-\end{enumerate}
-\noindent On $10$-fold CV, \textbf{BioAug} raised \texttt{Raw-6546} by $+0.01523$ (\textbf{Step~14} $0.64802 \to$ \textbf{Step~18} $0.66325$) and \texttt{CrossLineAttn} by $+0.00341$ (\textbf{Step~16} $0.66264 \to$ \textbf{Step~17} $0.66605$), with the largest gains appearing on sparse $k = 1$ queries (Appendix~B, Figure~\ref{fig:cv_bioaug}B). Adding \textbf{Steps~17--18} lifted our $5$-pillar stack (\texttt{SUB-027}) by $+0.00463$ CV to $0.67139$ ($0.67616$ Public LB), while our pure Ridge + neural stack (\texttt{SUB-030}) reached $0.67297$ CV ($0.67671$ Public LB).
+\paragraph{Hyperparameter sensitivity and gene-disjoint audit.} Table~\ref{tab:methods} (right) highlights why regularization and metric alignment drove performance far more than model depth. Shallow wide blocks ($d=1$) with heavy input dropout ($p_{\mathrm{in}}=0.45$) beat deep MLPs by $+0.010$; keeping WLS weights $n_{\mathrm{cells}}/(n_{\mathrm{cells}}+30)$ beat raising a $0.45$ floor by $+0.0025$ (\textbf{Steps~27--29}) because low-$n_{\mathrm{cells}}$ rows are genuinely noisy; and replacing unscaled Stage-3 margins with dynamic $\hat{\beta}_i$ flipped Level-3 from $-0.00203$ to $+0.00181$ while allowing pooled depth-$4$ trees to climb cleanly through $t = 200$. To verify zero target-gene memorization across cell lines, we re-ran \texttt{SUB-050}'s entire 3-stage pipeline under strict \texttt{GroupKFold} by \texttt{target\_gene} ($0\%$ gene overlap): Stage~1 scored $0.67427$, Stage~2 scored $0.67490$, XGBoost rose monotonically across $t \in \{40, 100, 200\}$ to $0.67646$, LightGBM hit $0.67640$, the residual MLP hit $0.67630$, and the Tri-Family blend matched \textbf{$0.67666$} bit-for-bit (feature-gain and weight plots in \texttt{report/images/fig4\_moe\_weights\_and\_a3\_xgb.png}). Split gains on unseen genes were led by categorical \texttt{gene} ($36.1\%$), \texttt{source\_mean} ($11.2\%$), and gene-symbol family prefix \texttt{tg\_family} ($6.0\%$).
+
+\paragraph{Parsimony (\texttt{SUB-050}) vs.\ leaderboard maximization (\texttt{SUB-049}).} Although \texttt{SUB-049} adds six older checkpoints (\textbf{Steps~8, 10, 15, 19, 20, 23}) and a second MLP loss variant to reach $0.68194$ Public LB ($+0.00088$ over \texttt{SUB-050}), widening to $12$ correlated models introduces collinearity that \emph{degrades} every intermediate stage: Stage~1 ($0.67420$ vs.\ $0.67434$), Stage~2 ($0.67466$ vs.\ $0.67485$), XGBoost ($0.67612$ vs.\ $0.67628$), LightGBM ($0.67605$ vs.\ $0.67613$), and \texttt{RPE1} ($0.7092$ vs.\ $0.7097$). \texttt{SUB-049} pulls ahead only at the final blend ($+0.00051$ CV) via extra variance smoothing at double the base footprint. We therefore favor \texttt{SUB-050} as our primary explainable model while selecting both as our Private-LB slots ($3{,}000$ gene-grouped $904$-gene bootstraps: \texttt{SUB-049} vs.\ \texttt{SUB-050} $= +0.00051 \pm 0.00021$, $99.2\%$ odds).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.72\textwidth]{fig2_cv_lb_progression.png}
+    \vspace{-0.25cm}
+    \caption{(A) Modeling ladder to 6-pillar \texttt{SUB-050} ($0.67666$) and 12-model \texttt{SUB-049} ($0.67717$). (B) Exact $12/12$ monotonic CV-to-Public-LB tracking ($r = 0.9994$).}
+    \label{fig:cv_lb_progression}
+    \vspace{-0.25cm}
+\end{figure}

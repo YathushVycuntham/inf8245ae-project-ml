@@ -1,105 +1,55 @@
-\documentclass[12pt,a4paper]{article}
-
-% --- Essential Packages (matched to Assignment 3 layout) ---
+\documentclass{article}
+\usepackage{iclr2027_conference,times}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[english]{babel}
 \usepackage{amsmath, amssymb, amsfonts}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{subcaption}
-\usepackage{geometry}
-\usepackage{listings}
-\usepackage{xcolor}
-\usepackage{tikz}
-\usetikzlibrary{positioning}
 \usepackage{hyperref}
-
-\geometry{margin=2.5cm}
-
-\lstset{
-    language=Python,
-    basicstyle=\ttfamily\small,
-    keywordstyle=\color{blue},
-    stringstyle=\color{red},
-    commentstyle=\color{green!60!black},
-    frame=single,
-    breaklines=true,
-    showstringspaces=false
-}
+\usepackage{url}
 
 \hypersetup{
     colorlinks=true,
     linkcolor=blue!60!black,
     citecolor=blue!60!black,
-    urlcolor=blue!60!black,
-    plainpages=false
+    urlcolor=blue!60!black
 }
 
-% --- Math Macros (matched to Assignment 3) ---
 \newcommand{\m}[1]{\mathbf{#1}}
 \newcommand{\vect}[1]{\mathbf{#1}}
-\newcommand{\grad}[1]{\nabla_{#1}}
-\newcommand{\hess}[1]{\nabla^2_{#1}}
 \newcommand{\T}{\top}
 \newcommand{\E}{\mathbb{E}}
 \newcommand{\R}{\mathbb{R}}
 
 \graphicspath{{images/}}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+
+\title{Predicting Perturb-seq Knockdown Responses Across Cell Lines}
+
+\author{
+Yathush Vycuntham (2272825), C\'edric Andy Vaval (2301928) \& Timothy Lau ([TODO]) \\
+Polytechnique Montr\'eal -- Kaggle Team: \textbf{Babbage} \\
+{\small\texttt{\{yathush.vycuntham, cedric-andy.vaval, timothy.lau\}@etud.polymtl.ca}}
+}
+
+\iclrfinalcopy
 
 \begin{document}
 \sloppy
+\maketitle
+\lhead{INF8245AE -- Machine Learning (Fall 2026) \hfill Kaggle Team: Babbage}
 
-% --- Title Page (matched to Assignment 3) ---
-\begin{titlepage}
-    \centering
-
-    % Place school/course logo at report/images/logo.png to display automatically
-    \IfFileExists{images/logo.png}{%
-        \includegraphics[width=0.75\textwidth]{logo.png}%
-    }{%
-        \vspace*{2.2cm}%
-    }
-
-    \vspace{3.0cm}
-
-    {\LARGE \textbf{Predicting Perturb-seq Knockdown Responses Across Cell Lines}} \\
-    \vspace{0.6cm}
-    {\Large INF8245AE -- Machine Learning (Final Project Report)} \\
-
-    \vspace{1.2cm}
-
-    \textbf{Presented to:} David Heurtel-Depeiges \\
-    \vspace{0.3cm}
-    \textbf{Kaggle Team:} Babbage (\#1 Public LB: $0.68194$)
-
-    \vfill
-
-    % TODO: Add teammate names if applicable
-    \textbf{Student:} Yathush Vycuntham \\
-    \textbf{Date:} December 2026 \\
-
-    \vspace{3.5cm}
-\end{titlepage}
-
-% --- Abstract ---
 \begin{abstract}
-\noindent We predict post-CRISPRi transcriptional responses across $500$ scored genes in four target cell lines (\texttt{K562}, \texttt{RPE1}, \texttt{Jurkat}, \texttt{HepG2}) using only the competition data and methods strictly within INF8245AE Lectures~1--12 and Assignment~3. Because we approach this task without prior domain knowledge in molecular biology, every modeling choice comes directly from empirical measurements on the data matrices and from course theory. Starting from a reproducible 5-fold and 10-fold cross-validation harness adapted from our MTH3302 workflow, we move step by step from closed-form pairwise Ridge regression ($p = 6{,}546 \gg n = 392$) and a multi-view product-kernel Bayesian Gaussian Process through SVD readout priors, residual PC1 sign-flip decomposition, source-sparsity data augmentation, isolated-trunk Mixture-of-Experts networks, and a 3-stage meta-pipeline combining an exact-Pearson $1$D subspace fix with dynamic-margin (\texttt{DynBeta}) Assignment-3 residual boosting. Our primary parsimonious 6-pillar model (\texttt{SUB-050}) reaches $0.67666$ nested $10$-fold CV, holds bit-for-bit at $0.67666$ under a strict gene-disjoint audit, and scores $0.68106$ Public LB ($+0.00215$ ahead of \#2). Scaling the same pipeline to $12$ overlapping base models to maximize the leaderboard (\texttt{SUB-049}) reaches $0.67717$ CV and \textbf{$0.68194$ Public LB (\#1 overall)}, with $12/12$ monotonic CV-to-LB progression ($r = 0.9994$). We analyze why the 12-model ensemble introduces redundancy and weaker intermediate stages, and why we favor the 6-pillar model for explainability alongside an empirical $n_{\mathrm{cells}}$ noise-ceiling stopping analysis.
+We predict post-CRISPRi transcriptional responses across $500$ scored genes in four target cell lines (\texttt{K562}, \texttt{RPE1}, \texttt{Jurkat}, \texttt{HepG2}) using only competition data and methods within INF8245AE. Approaching the task empirically without prior biology expertise, we build a leak-free $10$-fold cross-line harness and progress from closed-form pairwise Ridge ($p = 6{,}546 \gg n = 392$) and a multi-view product-kernel GP through residual PC1 sign-flip decomposition, source-sparsity data augmentation, isolated-trunk Mixture-of-Experts (MoE) networks, and a 3-stage meta-pipeline with dynamic per-entry margin scaling (\texttt{DynBeta}). Our parsimonious 6-pillar model (\texttt{SUB-050}) scores $0.67666$ nested CV (exact $0.67666$ under strict gene-disjoint audit) and $0.68106$ Public LB, while scaling to $12$ models (\texttt{SUB-049}) reaches $0.67717$ CV and \textbf{$0.68194$ Public LB (\#1 overall)}, with $12/12$ monotonic CV-to-LB tracking ($r = 0.9994$).
 \end{abstract}
 
-\vspace{0.4cm}
-
-% --- Main Body ---
 \input{sections/01_problem_eda}
 \input{sections/02_linear_theory}
 \input{sections/03_diagnostics_neural}
 \input{sections/04_moe_stacking_xgb}
-\input{sections/05_extension_results}
-\input{sections/06_conclusion}
 
-% --- Appendix ---
-\newpage
-\appendix
-\input{sections/appendix}
+\clearpage
+\input{sections/05_contributions_refs}
 
 \end{document}

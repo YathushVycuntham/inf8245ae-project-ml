@@ -34,7 +34,7 @@ from knockdown.models.bayesian_gp import _empirical_all_lines_correlation
 from knockdown.paths import get_project_root
 from knockdown.runner import load_data_bundle, write_test_submission
 from scripts.bayesian_stack import _row_zscore
-from scripts.kaggle_gpu_fitness_moe4 import (
+from scripts.kaggle_gpu_unified_moe4 import (
     ALL_LINES,
     EXTRA_LINES,
     SCORED_LINES,

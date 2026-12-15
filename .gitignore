@@ -47,6 +47,9 @@ kaggle.json
 /report/*.synctex.gz
 /report/*.toc
 /report/*.out
+/report/*.nav
+/report/*.snm
+/report/*.vrb
 /report/*.pdf
 
 # OS / Editor

@@ -1,49 +1,17 @@
-\section*{1. Problem Formulation, Data Audit, and Validation Setup}
+\section{Feature Design and Data Analysis}
+\label{sec:data}
 
-\subsection*{1.1 Task and Evaluation Metric}
-\noindent Each entry is a pseudobulk CRISPRi knockdown pair $(l, g)$, where $l$ is a cell line and $g$ is the knocked-down gene. Its response vector $\vect{y}^{(l,g)} \in \R^{6546}$ measures the centred $\log(1 + \mathrm{CP10K})$ expression change relative to line controls, minus the per-line training average stored in \texttt{line\_mean\_response.csv}. The goal is to predict the $500$-gene scored subvector $\vect{y}_{\mathcal{S}}^{(l,g)} \in \R^{500}$ for $3{,}278$ held-out $(l, g)$ pairs across four scored lines (\texttt{K562}, \texttt{RPE1}, \texttt{Jurkat}, \texttt{HepG2}) without using external data or pretrained models.
+\paragraph{Task and metric.} Each entry is a pseudobulk CRISPRi knockdown pair $(l, g)$ with centred $\log(1 + \mathrm{CP10K})$ expression response $\vect{y}^{(l,g)} \in \R^{6546}$ minus the per-line training mean (\texttt{line\_mean\_response.csv}). The task predicts the $500$-gene scored subvector across $3{,}278$ test pairs in four scored lines (\texttt{K562}, \texttt{RPE1}, \texttt{Jurkat}, \texttt{HepG2}) evaluated by mean entry-wise Pearson correlation ($\mathrm{m1}$), excluding the knocked-down gene when scored and any \texttt{NaN} targets. Because $\mathrm{m1}$ is invariant to per-entry positive affine transforms $\hat{\vect{y}}^{(i)} \mapsto a_i \hat{\vect{y}}^{(i)} + b_i$ ($a_i > 0$), relative gene ordering within each entry matters rather than row-wise scale calibration.
 
-\noindent Submissions are scored by mean entry-wise Pearson correlation ($\mathrm{m1}$):
-\begin{equation}
-    \mathrm{m1}(\hat{\vect{y}}, \vect{y}) = \frac{1}{N} \sum_{i=1}^{N} \mathrm{corr}\!\left(\hat{\vect{y}}_{\mathcal{S}_i}^{(i)},\, \vect{y}_{\mathcal{S}_i}^{(i)}\right),
-    \label{eq:m1_metric}
-\end{equation}
-where $\mathcal{S}_i$ excludes the knocked-down gene $g_i$ when $g_i \in \mathcal{S}$ and ignores missing (\texttt{NaN}) target values. Because Pearson correlation does not change under any positive per-entry affine transform $\hat{\vect{y}}^{(i)} \mapsto a_i \hat{\vect{y}}^{(i)} + b_i$ ($a_i > 0$), optimizing $\mathrm{m1}$ depends on the relative gene profile within each entry rather than on row-wise scale or offset calibration.
-
-\subsection*{1.2 Empirical Data Audit}
-\noindent Since we entered this competition with no prior domain knowledge in Perturb-seq biology, we first audited the raw matrices to let empirical structure guide every model choice. Table~\ref{tab:dataset_summary} summarizes the six cell lines present in \texttt{train.parquet} ($8{,}497 \times 6{,}546$) and \texttt{test.csv} ($3{,}278$ rows).
-
-\begin{table}[htbp]
-    \centering
-    \caption{Verified breakdown of cell lines across training, validation, and test splits.}
-    \label{tab:dataset_summary}
-    \small
-    \setlength{\tabcolsep}{4.5pt}
-    \begin{tabular}{lcccccl}
-        \toprule
-        Line & \texttt{extra\_line} & \texttt{train} & \texttt{val} & \texttt{test} & $n_{\text{control}}$ & Source Study \\
-        \midrule
-        \texttt{K562}    & False & 957   & 279 & 814 & 91,307 & Replogle et al.\ (2022) \\
-        \texttt{RPE1}    & False & 926   & 297 & 827 & 14,190 & Replogle et al.\ (2022) \\
-        \texttt{Jurkat}  & False & 941   & 287 & 822 & 12,013 & Nadig et al.\ (2025) \\
-        \texttt{HepG2}   & False & 925   & 310 & 815 & 4,976  & Nadig et al.\ (2025) \\
-        \texttt{HCT116}  & True  & 1,771 & 0   & 0   & ---    & X-Atlas/Orion (2025) \\
-        \texttt{HEK293T} & True  & 1,804 & 0   & 0   & ---    & X-Atlas/Orion (2025) \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-\noindent Four quantitative observations from this audit directly shaped our pipeline (supporting plots in Appendix~A, Figure~\ref{fig:eda_lines_corr}):
+\paragraph{Empirical data audit and preprocessing.} Without prior molecular-biology assumptions, we audited \texttt{train.parquet} ($8{,}497 \times 6{,}546$) and \texttt{test.csv} directly (exploratory plots \texttt{fig0\_eda\_lines\_and\_corr.png} and \texttt{fig\_diag\_cv\_and\_bioaug.png} are included in \texttt{report/images/} in our repository). Four quantitative findings governed preprocessing:
 \begin{enumerate}
-    \item \textbf{Extra-line coverage vs.\ amplitude shift:} \texttt{HCT116} and \texttt{HEK293T} make up $42.1\%$ ($3{,}575 / 8{,}497$) of training rows and cover $90.5\%$ of test queries, yet their response amplitudes are roughly half as large as those of the scored lines ($\text{RMS} \approx 0.061$--$0.067$ vs.\ $0.078$--$0.161$). As a result, we first use them strictly as source predictors (\texttt{source\_only}) and later downweight their loss ($0.35\times$) in multi-line training so cross-lab scale differences do not skew target predictions.
-    \item \textbf{Pseudobulk cell-count noise ($n_{\mathrm{cells}}$):} Across all six cell lines, $\mathrm{corr}(\log_{10} n_{\mathrm{cells}}, \mathrm{RMS})$ is negative ($r_n \in [-0.60, -0.18]$). Because low-$n_{\mathrm{cells}}$ rows average fewer cells and carry higher measurement variance, while \texttt{test.csv} omits $n_{\mathrm{cells}}$, we use $n_{\mathrm{cells}}$ strictly as a source-reliability and training-loss weight.
-    \item \textbf{Asymmetric cross-line similarity:} Same-gene Pearson correlations across lines vary by a factor of two (\texttt{K562}--\texttt{Jurkat}: $0.420$ and \texttt{RPE1}--\texttt{HepG2}: $0.417$, versus \texttt{RPE1}--\texttt{HEK293T}: $0.210$). Because cell lines transfer unevenly, unweighted averaging loses accuracy and line-pair mappings are needed.
-    \item \textbf{Missing entries:} \texttt{train.parquet} contains $21{,}595$ \texttt{NaN} entries ($7{,}295$ self-knockdowns plus $14{,}300$ non-self missing entries, mainly four non-scored genes absent in \texttt{extra\_line}s). All training losses and evaluations mask \texttt{NaN} targets rather than imputing zero into the objective.
+    \setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}\setlength{\topsep}{2pt}
+    \item \textbf{Extra-line amplitude shift:} \texttt{HCT116} ($1{,}771$ rows) and \texttt{HEK293T} ($1{,}804$ rows; X-Atlas/Orion) comprise $42.1\%$ of training data and cover $90.5\%$ of test queries, yet exhibit $\sim 2\times$ smaller response amplitude ($\mathrm{RMS} \approx 0.061$--$0.067$ vs.\ $0.078$--$0.161$ for scored lines). We therefore treat them as \texttt{source\_only} predictors in linear/kernel models and downweight their loss ($0.35\times$) in multi-line neural training to avoid cross-lab skew.
+    \item \textbf{Pseudobulk cell-count noise ($n_{\mathrm{cells}}$):} Across all six lines, $\mathrm{corr}(\log_{10} n_{\mathrm{cells}}, \mathrm{RMS})$ is strongly negative ($r_n \in [-0.60, -0.18]$), confirming that low-$n_{\mathrm{cells}}$ entries carry inflated finite-sample variance. Since \texttt{test.csv} omits target $n_{\mathrm{cells}}$, we use $n_{\mathrm{cells}}$ strictly as a source-reliability feature and training-loss weight $w_i = n_{\mathrm{cells},i}/(n_{\mathrm{cells},i}+30)$.
+    \item \textbf{Asymmetric cross-line transfer:} Same-gene Pearson correlations vary by $2\times$ across line pairs (\texttt{K562}--\texttt{Jurkat}: $0.420$; \texttt{RPE1}--\texttt{HepG2}: $0.417$; \texttt{RPE1}--\texttt{HEK293T}: $0.210$), motivating asymmetric directed mappings rather than uniform averaging.
+    \item \textbf{Missing entries:} Of $21{,}595$ \texttt{NaN} entries ($7{,}295$ self-knockdowns plus $14{,}300$ non-self, mainly four non-scored genes absent in \texttt{extra\_line}s), source \texttt{NaN}s are mean-imputed per line strictly inside each training fold while target \texttt{NaN}s are masked in all losses and metrics.
 \end{enumerate}
 
-\subsection*{1.3 Reproducible Validation Harness (Adapted from MTH3302)}
-\noindent Across the $4 \times 2{,}050 = 8{,}200$ scored $(l, g)$ pairs, $4{,}922$ appear in \texttt{train.parquet} and $3{,}278$ appear in \texttt{test.csv} with zero overlap. Every test query has at least one scored source line observed in training, with exact proportions $k_{\mathrm{scored}} \in \{1, 2, 3\} = 32.9\% / 45.8\% / 21.2\%$.
+\paragraph{Validation design and data augmentation.} Across the $4 \times 2{,}050 = 8{,}200$ scored $(l, g)$ pairs, $4{,}922$ lie in train and $3{,}278$ in test with zero overlap; every test query has $k_{\mathrm{scored}} \in \{1, 2, 3\}$ observed scored source lines in exact proportions $32.9\% / 45.8\% / 21.2\%$. Adapting our MTH3302 workflow, we built deterministic \texttt{cross\_line\_5fold} and \texttt{cross\_line\_10fold} splits ($4{,}562$ multi-line scored rows) alongside \texttt{provided\_val} ($1{,}173$ rows) so no gene ever places two scored lines in the same fold, matching test $k_{\mathrm{scored}}$ ($32.9\% / 45.8\% / 21.3\%$). Early baselines (\textbf{Steps~0--6}) ran on all three splits. For heavy multi-seed GPU ensembles, we standardized on \texttt{cross\_line\_10fold} because holding out $20\%$ of paired knockdowns per fold in $5$-fold or $5\times 5$ CV degraded learned models ($-0.0040$ Ridge, $-0.0053$ GP), stacking requires aligned fold boundaries, and $25$-fold GPU training is prohibitive. To prevent single-split overfitting, we tuned neural ablations on \texttt{provided\_val} first and audited our final meta-pipeline on a separate gene-disjoint \texttt{GroupKFold} split.
 
-\noindent To mirror this structure without leakage, we adapted the experimental workflow from our MTH3302 repository, combining centralized experiment and submission registries with deterministic $5$-fold and $10$-fold cross-validation splits alongside the provided holdout split (\texttt{provided\_val}, $1{,}173$ rows). In \texttt{cross\_line\_10fold} ($4{,}562$ multi-line scored rows), no knocked-down gene ever places two scored lines in the same fold, which guarantees that every validation row keeps at least one scored source line in training and matches the test $k_{\mathrm{scored}}$ distribution ($32.9\% / 45.8\% / 21.3\%$; Appendix~B, Figure~\ref{fig:cv_bioaug}A).
-
-\noindent Every imputation, SVD basis, readout prior, scaler, and meta-learner is fit strictly inside the training folds. We evaluated early fast baselines (\textbf{Steps~0--6}) on both $5$-fold and $10$-fold CV plus \texttt{provided\_val}. Once we moved to multi-seed neural ensembles, we standardized on \texttt{cross\_line\_10fold} instead of $5$-fold or $5\times 5$ repeated CV because holding out $20\%$ of paired knockdowns per fold hurt learned models ($-0.0040$ on pairwise Ridge and $-0.0053$ on pairwise GP), multi-level stacking requires aligned fold boundaries across all base learners, and $25$-fold GPU training is impractical. To guard against overfitting a single fixed $10$-fold partition, we tuned major architectural choices on the separate \texttt{provided\_val} split first and later audited our final meta-pipeline on a completely different gene-disjoint \texttt{GroupKFold} partition (Section~4.3).
+\noindent For features, every model receives leak-free RMS-normalized per-source profiles, per-line SVD-$160$ + $500$ scored genes, a target-gene prior (\texttt{tg\_prior\_71}: top-$64$ training singular vectors + $6$-line \texttt{baseline\_expression.csv}), and source $n_{\mathrm{cells}}$ / RMS summaries. Because $78.7\%$ of test queries have $k_{\mathrm{scored}} \le 2$, we designed two data-matched augmentations (\textbf{BioAug}): (i) \textbf{Source-Line Subset Dropout} ($p = 0.55$), randomly masking observed source lines while retaining at least one; and (ii) \textbf{Top-$20$ Nearest-Neighbor Mixup}, interpolating within-line training pairs only among each perturbation's top-$20$ cosine neighbors in source space.
