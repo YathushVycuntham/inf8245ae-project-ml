@@ -3,8 +3,8 @@
 Final project repository for the **INF8245AE Machine Learning** Kaggle competition (Fall 2026, Polytechnique Montréal).
 
 - **Kaggle Team:** `Babbage` (Yathush Vycuntham, Cédric Andy Vaval, Timothy Lau)
-- **Primary Parsimonious Model (`SUB-050`, 6 clean pillars):** `0.67666` nested 10-fold CV (exact `0.67666` under strict gene-disjoint audit) $\to$ **`0.68106` Public LB**
-- **Leaderboard-Maximizing Model (`SUB-049`, 12-model scaling):** `0.67717` nested 10-fold CV $\to$ **`0.68194` Public LB (#1 overall)**
+- **Final Submission (`SUB-049`, 12-model `DynBeta` quad-head pipeline):** `0.67717` nested 10-fold CV $\to$ **`0.68194` Public LB (#1 overall)**
+- **Second Kaggle Slot (`SUB-050`, compact 6-model subset):** `0.67666` nested 10-fold CV (exact `0.67666` under strict gene-disjoint audit) $\to$ `0.68106` Public LB
 - **Validation Alignment:** `12/12` strictly monotonic CV-to-Public-LB submissions (`r = 0.9994`)
 
 ---
@@ -18,14 +18,14 @@ Final project repository for the **INF8245AE Machine Learning** Kaggle competiti
    ```
 3. Run **`final.ipynb`** end-to-end without modifications:
    - Automatically fixes all global random seeds (`SEED = 42`).
-   - Reuses cached OOF/test artifacts when present (runs the full 3-stage meta-pipeline in ~5 min on CPU), or automatically trains any missing base pillar from scratch (set `RETRAIN_BASE_MODELS = True` to force full retraining across all 6 pillars).
-   - Writes and validates `submissions/final_predictions.csv` (`3278 × 501`, `0` NaNs, `0` constant rows) and checks exact reproduction against `SUB-050`.
+   - Reuses cached OOF/test artifacts when present (runs the full 3-stage `DynBeta` quad-head pipeline on CPU), or automatically trains any missing base model from scratch (set `RETRAIN_BASE_MODELS = True` to force full retraining across all 12 base models).
+   - Writes and validates `submissions/final_predictions.csv` (`3278 × 501`, `0` NaNs, `0` constant rows) and verifies reproduction against `SUB-049` (`0.68194` #1 LB). Includes an optional toggle cell (`RUN_6MODEL_SUBSET = True`) to reproduce our second Kaggle slot (`SUB-050`).
 
 ---
 
 ## Repository Structure
 
-- `final.ipynb` — End-to-end deterministic reproduction notebook for our primary 6-pillar model (`SUB-050`).
+- `final.ipynb` — End-to-end deterministic reproduction notebook for our final 12-model `#1` submission (`SUB-049`) + optional compact 6-model subset (`SUB-050`).
 - `src/knockdown/` — Core reusable Python package (`paths`, `data`, `cv`, `metrics`, `runner`, `submission`, `models/`).
 - `scripts/` — Clean iterative modeling scripts:
   - Linear, factorization & kernel baselines: `run_baseline.py` (`Steps 0–10, 15`), `run_multiview_gp.py` (`Step 30`).

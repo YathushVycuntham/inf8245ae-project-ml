@@ -25,7 +25,7 @@
 \graphicspath{{images/}}
 
 \title{Predicting Perturb-seq Knockdown Responses Across Cell Lines}
-\subtitle{An Empirical, Curriculum-Grounded Progression to \#1 Public LB ($0.68194$)}
+\subtitle{An Empirical Progression to \#1 Public LB ($0.68194$)}
 \author{Yathush Vycuntham \and C\'edric Andy Vaval \and Timothy Lau \\ \small Kaggle Team: \textbf{Babbage}}
 \institute{INF8245AE -- Machine Learning (Fall 2026) $\cdot$ Polytechnique Montr\'eal}
 \date{December 2026}
@@ -54,7 +54,7 @@
         \begin{itemize}
           \item No molecular-biology assumptions or external databases.
           \item Every iteration starts from a \textbf{measured empirical pattern} in the data or residuals.
-          \item Grounded strictly in INF8245AE Lectures 1--12 and Assignment 3.
+          \item Lightweight, interpretable linear, kernel, neural, and tree-based models.
           \item Result: \textbf{12/12 monotonic CV $\to$ LB jumps} ($r = 0.9994$), peaking at \textbf{$0.68194$ (\#1 LB)}.
         \end{itemize}
       \end{block}
@@ -72,7 +72,7 @@
   \begin{itemize}
     \item \textbf{\texttt{extra\_line} shift:} \texttt{HCT116}/\texttt{HEK293T} cover $90.5\%$ of test genes but have $\sim 2\times$ smaller RMS $\implies$ \texttt{source\_only} (or $0.35\times$ loss weight).
     \item \textbf{Pooling noise \& asymmetry:} $\mathrm{corr}(\log_{10} n_{\mathrm{cells}}, \mathrm{RMS}) \in [-0.60, -0.18]$; cross-line correlation varies $2\times$ ($0.420$ vs.\ $0.210$).
-    \item \textbf{Validation (\texttt{cross\_line\_10fold}):} matches test $k_{\mathrm{scored}} \in \{1,2,3\}$ ($32.9 / 45.8 / 21.3\%$); pivoted from $5$-fold ($-0.0040$ Ridge) to $10$-fold + \texttt{provided\_val} ablations + gene-disjoint audit.
+    \item \textbf{Validation (\texttt{cross\_line\_10fold}):} matches test $k_{\mathrm{scored}} \in \{1,2,3\}$ ($32.9 / 45.8 / 21.3\%$); pivoted from $5$-fold ($-0.0040$ Ridge) to $10$-fold + \texttt{provided\_val} tuning + gene-disjoint audit.
   \end{itemize}
 \end{frame}
 
@@ -131,44 +131,44 @@
   \end{itemize}
 \end{frame}
 
-% --- Slide 7: Jump 4 - BioAug & Isolated-Trunk MoE ---
-\begin{frame}{Jump 4 ($0.663 \to 0.671$ CV): BioAug \& Isolated-Trunk MoE}
+% --- Slide 7: Jump 4 - BioAug & View-Isolated MoE ---
+\begin{frame}{Jump 4 ($0.663 \to 0.671$ CV): BioAug \& View-Isolated MoE}
   \begin{columns}[c]
     \begin{column}{0.56\textwidth}
       \includegraphics[width=\textwidth]{fig_diag_cv_and_bioaug.png}
     \end{column}
     \begin{column}{0.42\textwidth}
-      \small
+      \footnotesize
       \begin{itemize}
-        \item \textbf{BioAug (Lec 10):} $78.7\%$ of test queries have $k_{\mathrm{scored}} \le 2$.
+        \item \textbf{BioAug:} $78.7\%$ of test queries have $k_{\mathrm{scored}} \le 2$.
         \item Source-Line Subset Dropout ($p=0.55$) + Top-$20$ Nearest-Neighbor Mixup $\implies$ \alert{\textbf{$+0.0152$}} on \texttt{Raw-6546} (\textbf{Step 18}) and \textbf{$+0.0034$} on \texttt{CrossAttn} (\textbf{Step 17}), peaking at $k = 1$.
-        \item \textbf{Isolated-Trunk MoE:} early concat collapsed ($0.6316$); isolating \texttt{SVD+Attn}, \texttt{Raw-6546}, \texttt{LOO Ridge}, and bilinear trunks with SWA + Jackknife TTA hit \alert{\textbf{$0.66981$ CV}} standalone (\textbf{Step 26}).
+        \item \textbf{View-Isolated MoE (soft neural stack):} early concat collapsed ($0.6316$); keeping 4 view branches separate (\texttt{SVD+Attn}, \texttt{Raw-6546}, \texttt{LOO Ridge}, bilinear) + softmax router, SWA (final-epoch weight avg.), and drop-one-source Jackknife TTA hit \alert{\textbf{$0.66981$ CV}} standalone (\textbf{Step 26}).
       \end{itemize}
     \end{column}
   \end{columns}
 \end{frame}
 
 % --- Slide 8: Jump 5 - 3-Stage Meta-Pipeline & DynBeta ---
-\begin{frame}{Jump 5 ($0.671 \to 0.681$ LB): 6 Pillars + 3-Stage \texttt{DynBeta} Pipeline}
+\begin{frame}{Jump 5 ($0.671 \to 0.682$ LB): 3-Stage \texttt{DynBeta} Meta-Pipeline}
   \footnotesize
-  \textbf{Six non-redundant in-syllabus pillars (\texttt{SUB-050}):} \texttt{Step 2} Ridge, \texttt{Step 30} Multi-View GP, \texttt{Steps 17--18} BioAug ResNets, \texttt{Steps 21 \& 26} Unified MoE-3/4.
+  \textbf{12 base models (\texttt{SUB-049}):} Ridge (\texttt{Step 2}), 4 GPs (\texttt{Steps 8, 10, 15, 30}), 5 ResNets (\texttt{Steps 17--20, 23}), and 2 MoE nets (\texttt{Steps 21, 26}).
   \vspace{0.1cm}
   \begin{enumerate}
     \setlength{\itemsep}{2pt}
-    \item \textbf{Stage 1 -- Rich Context-Gated Simplex ($0.67434$ CV):} per-line softmax weights gated on $k_{\mathrm{scored}}$, disagreement, baseline expression, and source $n_{\mathrm{cells}}$ / RMS.
-    \item \textbf{Stage 2 -- Exact-Pearson $1$D $\vect{u}_l$ Fix ($0.67485$ CV, $+0.00051$):} regularized linear shift along $\vect{u}_l$ maximizing masked Pearson directly via L-BFGS-B.
-    \item \textbf{Stage 3 -- \texttt{DynBeta} Assignment-3 \texttt{to\_long} Ensemble ($0.67666$ CV / \alert{$0.68106$ LB}):}
+    \item \textbf{Stage 1 -- Rich Context-Gated Simplex ($0.67420$ CV):} per-line softmax weights gated on $k_{\mathrm{scored}}$, disagreement, baseline expression, and source $n_{\mathrm{cells}}$ / RMS.
+    \item \textbf{Stage 2 -- Exact-Pearson $1$D $\vect{u}_l$ Fix ($0.67466$ CV):} regularized linear shift along $\vect{u}_l$ maximizing masked Pearson directly via L-BFGS-B.
+    \item \textbf{Stage 3 -- \texttt{DynBeta} Assignment-3 \texttt{to\_long} Ensemble (\alert{$0.67717$ CV / $0.68194$ \#1 LB}):}
       \begin{itemize}
         \setlength{\itemsep}{1pt}
         \item Unscaled margin failed ($-0.00203$) because MSE-optimal slope on unit-variance targets is $\beta_i^* = \rho_i$.
         \item Predicting $\hat{\beta}_i = \hat{\E}[\rho_i \mid \vect{x}_i]$ yields Bayesian shrinkage $\hat{\beta}_i \tilde{\vect{p}}_i + \Delta_i \propto \tilde{\vect{p}}_i + \hat{\beta}_i^{-1} \Delta_i$: uncertain rows get stronger residual corrections.
-        \item Log-z disagreement parity + XGB ($0.67628$) + LGB ($0.67613$) + $15\text{k}$ residual MLP ($0.67616$) $\implies$ \textbf{$0.67666$ CV} (\textbf{exact $0.67666$} on $0\%$-overlap gene-disjoint audit!).
+        \item Log-z disagreement parity + XGB ($0.67612$) + LGB ($0.67605$) + Hybrid ($0.67664$) \& Pure-Pearson ($0.67600$) $15\text{k}$ MLPs $\implies$ \textbf{$0.67717$ CV} ($10/10$ folds).
       \end{itemize}
   \end{enumerate}
 \end{frame}
 
-% --- Slide 9: Diffusion Trial & Parsimony vs Benchmaxxing ---
-\begin{frame}{What We Tested and Dropped: Diffusion vs.\ Parsimony}
+% --- Slide 9: Dropped Models & Final Submission Selection ---
+\begin{frame}{What We Tested, Dropped, and Selected for Final Submission}
   \footnotesize
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
@@ -176,16 +176,16 @@
         \begin{itemize}
           \item Tested a $6$-step conditional flow-matching bridge (\textbf{Step 22}, $0.66015$ standalone) to model joint gene--gene dependencies.
           \item Helped an earlier stack reach $0.67890$ LB via diversity ($r \approx 0.93$--$0.96$ vs.\ ResNets).
-          \item \textbf{Why dropped:} continuous-time generative modeling was outside our course depth, hard to defend cleanly, and decisively beaten ($+0.0022$--$0.0030$ LB) by our simpler in-syllabus \texttt{DynBeta} pipeline.
+          \item \textbf{Why dropped:} added heavy generative complexity while being decisively beaten ($+0.0030$ LB) by our simpler \texttt{DynBeta} residual pipeline.
         \end{itemize}
       \end{alertblock}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{6 Pillars (\texttt{SUB-050}) vs.\ 12m Max (\texttt{SUB-049})}
+      \begin{block}{Final 12m (\texttt{SUB-049}) vs.\ 6m Subset (\texttt{SUB-050})}
         \begin{itemize}
-          \item Scaling to $12$ models (\texttt{SUB-049}) reached \textbf{$0.68194$ LB (\#1)} ($+0.00088$ LB over \texttt{SUB-050}).
-          \item \textbf{Hidden cost:} collinearity from $6$ older models \emph{degraded} Stage 1 ($0.67420$ vs.\ $0.67434$), Stage 2 ($0.67466$ vs.\ $0.67485$), XGB, LGB, and \texttt{RPE1} ($0.7092$ vs.\ $0.7097$).
-          \item \textbf{Decision:} defend 6-pillar \texttt{SUB-050} ($0.68106$ LB) as our primary explainable model; lock both as our 2 Private-LB slots ($99.2\%$ bootstrap odds).
+          \item \textbf{Primary submission (\texttt{SUB-049}):} combines all $12$ accumulated base models to hold \alert{\textbf{\#1 Public LB ($0.68194$)}}.
+          \item \textbf{Compact 6-model subset (\texttt{SUB-050}):} improved intermediate Stages 1--2 and matched $0.67666$ under a $0\%$-overlap gene-disjoint audit, but trailed on Public LB ($0.68106$, $-0.00088$).
+          \item \textbf{Kaggle selection:} lock both before deadline (\texttt{SUB-049} leads $99.2\%$ of $904$-gene bootstraps; \texttt{SUB-050} hedges against Private-LB shift).
         \end{itemize}
       \end{block}
     \end{column}
@@ -201,7 +201,7 @@
   \footnotesize
   \begin{itemize}
     \item \textbf{Zero leaderboard overfitting:} $r(\text{CV}, \text{LB}) = 0.9994$ across all $12$ submissions (steady $+0.0046$ offset).
-    \item \textbf{Per-line OOF (\texttt{SUB-050}):} \texttt{K562} $0.7351$, \texttt{RPE1} $0.7097$, \texttt{HepG2} $0.6625$, \texttt{Jurkat} $0.5994$.
+    \item \textbf{Per-line OOF (\texttt{SUB-049} final):} \texttt{K562} $0.7362$, \texttt{RPE1} $0.7092$, \texttt{HepG2} $0.6629$, \texttt{Jurkat} $0.6005$.
   \end{itemize}
 \end{frame}
 
@@ -214,7 +214,7 @@
   \footnotesize
   \begin{itemize}
     \item \textbf{Why we stopped:} finite-$n_{\mathrm{cells}}$ pooling ceiling ($\sim 0.878$) $\times$ clean high-$n_{\mathrm{cells}}$ cross-line plateau ($0.75$--$0.76$) $\implies$ practical Public LB wall at \alert{\textbf{$0.68$--$0.69$}} ($81$--$84\%$ captured on \texttt{K562}/\texttt{RPE1}).
-    \item \textbf{Core takeaway:} empirical error analysis ($\vect{u}_l$ sign-flips, $k_{\mathrm{scored}}$ BioAug, \texttt{DynBeta} shrinkage) beat out-of-scope complexity and achieved \textbf{\#1 Public LB ($0.68194$)} strictly within course theory.
+    \item \textbf{Core takeaway:} empirical error analysis ($\vect{u}_l$ sign-flips, $k_{\mathrm{scored}}$ BioAug, \texttt{DynBeta} shrinkage) beat generative complexity and achieved \textbf{\#1 Public LB ($0.68194$)}.
   \end{itemize}
 \end{frame}
 
@@ -234,14 +234,14 @@
   \end{itemize}
 \end{frame}
 
-\begin{frame}{Backup 2: Key Hyperparameter \& Negative-Result Ablations}
+\begin{frame}{Backup 2: Key Component \& Hyperparameter Comparisons}
   \begin{table}
     \centering
     \footnotesize
     \setlength{\tabcolsep}{4pt}
     \begin{tabular}{llcc}
       \toprule
-      Decision / Ablation & Tested Variants & CV Impact & Verdict \\
+      Decision / Component & Tested Variants & CV Impact & Verdict \\
       \midrule
       ResNet depth (\texttt{provided\_val}) & $d=1, h=640$ vs.\ $d=3$--$4$ & $0.6417$ vs.\ $0.631$ & Shallow/wide wins \\
       Skip connection (\texttt{val}) & \texttt{skip=none} vs.\ linear skip & $0.6417$ vs.\ $0.600$ & Drop pass-through \\

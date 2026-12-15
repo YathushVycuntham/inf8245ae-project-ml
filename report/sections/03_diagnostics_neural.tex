@@ -1,47 +1,45 @@
 \section{Results}
 \label{sec:results}
 
-\paragraph{Method progression and monotonic CV--LB tracking.} Table~\ref{tab:methods} summarizes all major methods implemented across linear, factorization, kernel, neural, MoE, and multi-stage stacking families, and Figure~\ref{fig:cv_lb_progression} tracks our full climb. Across all $12$ Kaggle submissions, nested $10$-fold CV tracks the Public LB monotonically ($r = 0.9994$, mean offset $+0.0046$, zero regressions). Our parsimonious 6-pillar model (\texttt{SUB-050}) reaches $0.67666$ CV and $0.68106$ Public LB (\texttt{K562}: $0.7351$, \texttt{RPE1}: $0.7097$, \texttt{Jurkat}: $0.5994$, \texttt{HepG2}: $0.6625$), outperforming the next closest team outside the top two by $+0.00138$. Scaling the identical 3-stage pipeline to $12$ accumulated base models (\texttt{SUB-049}) reaches $0.67717$ CV and \textbf{$0.68194$ Public LB (\#1 overall)}.
+\paragraph{Method progression and monotonic CV--LB tracking.} Table~\ref{tab:methods} summarizes all major methods implemented across linear, factorization, kernel, neural, MoE, and multi-stage stacking families, and Figure~\ref{fig:cv_lb_progression} tracks our full climb. Across all $12$ Kaggle submissions made prior to competition close, nested $10$-fold CV tracks the Public LB monotonically ($r = 0.9994$, mean offset $+0.0046$, zero regressions). Our final 12-model submission (\texttt{SUB-049}) reaches \textbf{$0.67717$ CV and $0.68194$ Public LB (\#1 overall)} (\texttt{K562}: $0.7362$, \texttt{RPE1}: $0.7092$, \texttt{Jurkat}: $0.6005$, \texttt{HepG2}: $0.6629$).
 
 \begin{table}[t]
     \centering
-    \caption{Left: progression across all implemented method families (\texttt{cross\_line\_10fold} CV and Kaggle Public LB). Right: key hyperparameter and architectural ablations.}
+    \caption{Left: progression across all implemented method families (\texttt{cross\_line\_10fold} CV and Kaggle Public LB). Right: key component and hyperparameter comparisons.}
     \label{tab:methods}
     \resizebox{\textwidth}{!}{%
     \setlength{\tabcolsep}{3.5pt}
     \begin{tabular}{llcc@{\hspace{14pt}}llc}
         \toprule
-        ID & Model / Family & 10f CV & Pub.\ LB & Ablation / Hyperparam. & Variant & CV $\Delta$ / Score \\
+        ID & Model / Family & 10f CV & Pub.\ LB & Component / Hyperparam. & Variant & CV $\Delta$ / Score \\
         \midrule
         \texttt{Step 0}  & Anchor mean (\texttt{source\_only}) & 0.43967 & --- & \texttt{extra\_line} use & \texttt{source\_only} vs.\ \texttt{none} & $+0.0284$ (Step 2) \\
         \texttt{Step 1}  & $n_{\mathrm{cells}}$-weighted mean & 0.45832 & --- & ResNet depth (\texttt{val}) & $d=1, h=640$ vs.\ $d=3$--$4$ & $0.6417$ vs.\ $0.631$ \\
         \texttt{Step 2}  & Pairwise Ridge ($6{,}546\!\to\!500$) & 0.62573 & --- & Skip connection & \texttt{skip=none} vs.\ linear & $0.6417$ vs.\ $0.600$ \\
         \texttt{Step 3}  & Masked ALS (rank $64$) & 0.59768 & --- & Dropout (\texttt{val}) & $p_{\mathrm{in}}=0.45$ vs.\ $p_h=0.55$ & $0.6417$ vs.\ $0.616$ \\
         \texttt{SUB-004} & Simplex Stack (Steps 1--3) & 0.62670 & 0.63246 & BioAug (10f) & Raw-6546 / CrossAttn & $+0.0152$ / $+0.0034$ \\
-        \texttt{Step 8}  & 6-Line Heteroscedastic GP & 0.64283 & --- & MoE fusion (\texttt{val}) & Isolated trunks vs.\ concat & $0.6696$ vs.\ $0.6316$ \\
+        \texttt{Step 8}  & 6-Line Heteroscedastic GP & 0.64283 & --- & MoE fusion (\texttt{val}) & Isolated branches vs.\ concat & $0.6696$ vs.\ $0.6316$ \\
         \texttt{Step 30} & Multi-View Product GP & 0.64884 & --- & Loss weight (10f) & $\frac{n}{n+30}$ vs.\ $0.45$ floor & $0.6698$ vs.\ $0.6673$ \\
         \texttt{SUB-017} & 6m Stack + PureAux ResNets & 0.66335 & 0.66907 & Stage-3 margin & Unscaled $1.0\tilde{p}$ & $-0.00203$ (0/10) \\
         \texttt{SUB-023} & 5m Stack + CrossAttn \& $\vect{u}_l$ & 0.66676 & 0.67084 & Stage-3 margin & Global $\beta$ / Per-line $\beta_l$ & $+0.00035$ / $+0.00041$ \\
         \texttt{SUB-027} & 5m Stack + BioAug ResNets & 0.67139 & 0.67616 & Stage-3 margin & \texttt{DynBeta} $\hat{\beta}_i$ ($t=200$) & $+0.00181$ (10/10) \\
         \texttt{Step 21} & UnifiedMoE-3 (standalone) & 0.66955 & --- & Stage-3 GBDT & Pooled vs.\ per-line & $0.6763$ vs.\ $0.6750$ \\
         \texttt{Step 26} & UnifiedMoE-4 (standalone) & 0.66981 & --- & Stage-3 depth & \texttt{max\_depth}=4 vs.\ 5 & $0.6763$ vs.\ $0.6759$ \\
-        \texttt{SUB-040} & 5m Stack + Global-$\beta$ XGB & 0.67417 & 0.67851 & Gene-disjoint audit & 0\% gene overlap (Tri) & $0.67666$ (exact) \\
-        \texttt{SUB-050} & \textbf{6 Pillars + \texttt{DynBeta} Tri} & 0.67666 & 0.68106 & 6m vs.\ 12m (S1/S2) & \texttt{SUB-050} beats \texttt{SUB-049} & $+0.00014$ / $+0.00019$ \\
-        \texttt{SUB-049} & 12m Max + \texttt{DynBeta} Quad & \textbf{0.67717} & \textbf{0.68194} & 6m vs.\ 12m (Final) & Variance smoothing & $+0.00051$ CV \\
+        \texttt{SUB-040} & 5m Stack + Global-$\beta$ XGB & 0.67417 & 0.67851 & Gene-disjoint audit & 0\% gene overlap (6m Tri) & $0.67666$ (exact) \\
+        \texttt{SUB-050} & Compact 6m Subset + \texttt{DynBeta} & 0.67666 & 0.68106 & Base pool size & 12m vs.\ 6m subset & $+0.00051$ CV / $+0.00088$ LB \\
+        \texttt{SUB-049} & \textbf{12m Final + \texttt{DynBeta} Quad} & \textbf{0.67717} & \textbf{0.68194} & Private-LB bootstrap & $3{,}000 \times 904$ genes & $99.2\%$ win odds \\
         \bottomrule
     \end{tabular}}
     \vspace{-0.15cm}
 \end{table}
 
-\paragraph{Hyperparameter sensitivity and gene-disjoint audit.} Table~\ref{tab:methods} (right) highlights why regularization and metric alignment drove performance far more than model depth. Shallow wide blocks ($d=1$) with heavy input dropout ($p_{\mathrm{in}}=0.45$) beat deep MLPs by $+0.010$; keeping WLS weights $n_{\mathrm{cells}}/(n_{\mathrm{cells}}+30)$ beat raising a $0.45$ floor by $+0.0025$ (\textbf{Steps~27--29}) because low-$n_{\mathrm{cells}}$ rows are genuinely noisy; and replacing unscaled Stage-3 margins with dynamic $\hat{\beta}_i$ flipped Level-3 from $-0.00203$ to $+0.00181$ while allowing pooled depth-$4$ trees to climb cleanly through $t = 200$. To verify zero target-gene memorization across cell lines, we re-ran \texttt{SUB-050}'s entire 3-stage pipeline under strict \texttt{GroupKFold} by \texttt{target\_gene} ($0\%$ gene overlap): Stage~1 scored $0.67427$, Stage~2 scored $0.67490$, XGBoost rose monotonically across $t \in \{40, 100, 200\}$ to $0.67646$, LightGBM hit $0.67640$, the residual MLP hit $0.67630$, and the Tri-Family blend matched \textbf{$0.67666$} bit-for-bit (feature-gain and weight plots in \texttt{report/images/fig4\_moe\_weights\_and\_a3\_xgb.png}). Split gains on unseen genes were led by categorical \texttt{gene} ($36.1\%$), \texttt{source\_mean} ($11.2\%$), and gene-symbol family prefix \texttt{tg\_family} ($6.0\%$).
-
-\paragraph{Parsimony (\texttt{SUB-050}) vs.\ leaderboard maximization (\texttt{SUB-049}).} Although \texttt{SUB-049} adds six older checkpoints (\textbf{Steps~8, 10, 15, 19, 20, 23}) and a second MLP loss variant to reach $0.68194$ Public LB ($+0.00088$ over \texttt{SUB-050}), widening to $12$ correlated models introduces collinearity that \emph{degrades} every intermediate stage: Stage~1 ($0.67420$ vs.\ $0.67434$), Stage~2 ($0.67466$ vs.\ $0.67485$), XGBoost ($0.67612$ vs.\ $0.67628$), LightGBM ($0.67605$ vs.\ $0.67613$), and \texttt{RPE1} ($0.7092$ vs.\ $0.7097$). \texttt{SUB-049} pulls ahead only at the final blend ($+0.00051$ CV) via extra variance smoothing at double the base footprint. We therefore favor \texttt{SUB-050} as our primary explainable model while selecting both as our Private-LB slots ($3{,}000$ gene-grouped $904$-gene bootstraps: \texttt{SUB-049} vs.\ \texttt{SUB-050} $= +0.00051 \pm 0.00021$, $99.2\%$ odds).
+\paragraph{Hyperparameter sensitivity, gene-disjoint audit, and Private-LB selection.} Table~\ref{tab:methods} (right) shows that regularization and metric alignment drove performance far more than model depth. Shallow wide blocks ($d=1$) with heavy input dropout ($p_{\mathrm{in}}=0.45$) beat deep MLPs by $+0.010$; retaining WLS weights $n_{\mathrm{cells}}/(n_{\mathrm{cells}}+30)$ beat raising a $0.45$ floor by $+0.0025$ (\textbf{Steps~27--29}) because low-$n_{\mathrm{cells}}$ rows are genuinely noisy; and replacing unscaled Stage-3 margins with dynamic $\hat{\beta}_i$ flipped Level-3 from $-0.00203$ to $+0.00181$ while allowing pooled depth-$4$ trees to climb cleanly through $t = 200$. To verify zero target-gene memorization across cell lines, we re-ran our 3-stage pipeline under strict \texttt{GroupKFold} by \texttt{target\_gene} ($0\%$ gene overlap) on our compact 6-model subset (\texttt{SUB-050}, retaining only \textbf{Steps~2, 30, 17, 18, 21, 26}): XGBoost rose monotonically to $0.67646$, LightGBM hit $0.67640$, the residual MLP hit $0.67630$, and the blend matched \textbf{$0.67666$} bit-for-bit, with split gains led by categorical \texttt{gene} ($36.1\%$), \texttt{source\_mean} ($11.2\%$), and gene-family prefix \texttt{tg\_family} ($6.0\%$; see \texttt{report/images/fig4\_moe\_weights\_and\_a3\_xgb.png}). Although pruning to this 6-model subset slightly improved intermediate Stages~1--2 ($0.67434$ / $0.67485$), it fell $-0.00088$ short on Public LB ($0.68106$ vs.\ $0.68194$); we therefore designate \texttt{SUB-049} as our primary final submission ($99.2\%$ win odds on $3{,}000$ $904$-gene bootstraps) and retain \texttt{SUB-050} as our second Kaggle slot in case Private-LB shift favors a smaller base pool.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=0.72\textwidth]{fig2_cv_lb_progression.png}
     \vspace{-0.25cm}
-    \caption{(A) Modeling ladder to 6-pillar \texttt{SUB-050} ($0.67666$) and 12-model \texttt{SUB-049} ($0.67717$). (B) Exact $12/12$ monotonic CV-to-Public-LB tracking ($r = 0.9994$).}
+    \caption{(A) Modeling ladder to our 12-model final submission \texttt{SUB-049} ($0.67717$ CV). (B) Exact $12/12$ monotonic CV-to-Public-LB tracking ($r = 0.9994$).}
     \label{fig:cv_lb_progression}
     \vspace{-0.25cm}
 \end{figure}

@@ -358,6 +358,7 @@ def main() -> None:
     parser.add_argument("--n-trees", type=int, default=200)
     parser.add_argument("--mlp-seeds", type=int, default=2)
     parser.add_argument("--mlp-epochs", type=int, default=20)
+    parser.add_argument("--mlp-mode", choices=("hybrid", "pure", "quad"), default="hybrid")
     parser.add_argument("--skip-test", action="store_true")
     parser.add_argument("--save-sub", type=str, default=None)
     parser.add_argument("--save-oof", type=str, default=None)
@@ -616,13 +617,18 @@ def main() -> None:
         del mlp_static_te
         gc.collect()
 
-    # === STAGE 3: 3-Family Meta-Ensemble (XGB + LGB + Direct-Pearson DeepSets MLP) ===
+    # === STAGE 3: Meta-Ensemble (XGB + LGB + Direct-Pearson Residual MLP(s)) ===
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_hybrid = args.mlp_mode in ("hybrid", "quad")
+    use_pure = args.mlp_mode in ("pure", "quad")
     oof_xgb = np.zeros_like(oof_s2)
     oof_lgb = np.zeros_like(oof_s2)
     oof_mlp = np.zeros_like(oof_s2)
+    oof_mlp_pure = np.zeros_like(oof_s2) if use_pure else None
     te_xgb = np.zeros_like(te_s2) if do_test else None
     te_lgb = np.zeros_like(te_s2) if do_test else None
     te_mlp = np.zeros_like(te_s2) if do_test else None
+    te_mlp_pure = np.zeros_like(te_s2) if (do_test and use_pure) else None
 
     xgb_params = {
         "tree_method": "hist",
@@ -788,40 +794,73 @@ def main() -> None:
             b_te_t = torch.from_numpy(beta_te_row.astype(np.float32))
             l_te_t = torch.from_numpy(te_lines_idx)
 
-        va_m_seeds, te_m_seeds = [], []
-        for s_i in range(args.mlp_seeds):
-            torch.manual_seed(42 + f * 10 + s_i * 101)
-            net = DirectPearsonGeneRefiner(x_tr_t.shape[-1])
-            opt = torch.optim.AdamW(net.parameters(), lr=2.5e-3, weight_decay=0.05)
-            sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.mlp_epochs)
-            n_tr = len(x_tr_t)
-            for _ in range(args.mlp_epochs):
-                net.train()
-                perm = torch.randperm(n_tr)
-                for st in range(0, n_tr, 128):
-                    idx = perm[st : st + 128]
-                    opt.zero_grad(set_to_none=True)
-                    pred, delta = net(x_tr_t[idx], p_tr_t[idx], b_tr_t[idx], l_tr_t[idx])
-                    mse = (((pred - y_tr_t[idx]) ** 2) * m_tr_t[idx]).sum() / m_tr_t[idx].sum().clamp(min=1.0)
-                    loss = 0.5 * _pearson_loss_torch(pred, y_tr_t[idx], m_tr_t[idx]) + 0.5 * mse + 0.02 * (delta * delta).mean()
-                    loss.backward()
-                    torch.nn.utils.clip_grad_norm_(net.parameters(), 2.0)
-                    opt.step()
-                sched.step()
-            net.eval()
-            with torch.no_grad():
-                va_m_seeds.append(_row_zscore(net(x_va_t, p_va_t, b_va_t, l_va_t)[0].numpy().astype(np.float64)))
-                if do_test and x_te_t is not None and p_te_t is not None and b_te_t is not None and l_te_t is not None:
-                    # Chunked test inference for low RAM
-                    chunks = []
-                    for cs in range(0, len(x_te_t), 512):
-                        ce = min(cs + 512, len(x_te_t))
-                        chunks.append(net(x_te_t[cs:ce], p_te_t[cs:ce], b_te_t[cs:ce], l_te_t[cs:ce])[0].numpy().astype(np.float64))
-                    te_m_seeds.append(_row_zscore(np.vstack(chunks)))
+        def _train_mlp_head(pure_pearson: bool) -> tuple[np.ndarray, np.ndarray | None]:
+            b_tr_use = torch.ones_like(b_tr_t) if pure_pearson else b_tr_t
+            b_va_use = torch.ones_like(b_va_t) if pure_pearson else b_va_t
+            b_te_use = (torch.ones_like(b_te_t) if pure_pearson else b_te_t) if b_te_t is not None else None
+            va_m_seeds, te_m_seeds = [], []
+            for s_i in range(args.mlp_seeds):
+                torch.manual_seed(42 + f * 10 + s_i * 101)
+                net = DirectPearsonGeneRefiner(x_tr_t.shape[-1]).to(device)
+                opt = torch.optim.AdamW(net.parameters(), lr=2.5e-3, weight_decay=0.05)
+                sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.mlp_epochs)
+                n_tr = len(x_tr_t)
+                for _ in range(args.mlp_epochs):
+                    net.train()
+                    perm = torch.randperm(n_tr)
+                    for st in range(0, n_tr, 128):
+                        idx = perm[st : st + 128]
+                        opt.zero_grad(set_to_none=True)
+                        pred, delta = net(
+                            x_tr_t[idx].to(device), p_tr_t[idx].to(device),
+                            b_tr_use[idx].to(device), l_tr_t[idx].to(device),
+                        )
+                        yt_b = y_tr_t[idx].to(device)
+                        mt_b = m_tr_t[idx].to(device)
+                        if pure_pearson:
+                            loss = _pearson_loss_torch(pred, yt_b, mt_b) + 0.02 * (delta * delta).mean()
+                        else:
+                            mse = (((pred - yt_b) ** 2) * mt_b).sum() / mt_b.sum().clamp(min=1.0)
+                            loss = 0.5 * _pearson_loss_torch(pred, yt_b, mt_b) + 0.5 * mse + 0.02 * (delta * delta).mean()
+                        loss.backward()
+                        torch.nn.utils.clip_grad_norm_(net.parameters(), 2.0)
+                        opt.step()
+                    sched.step()
+                net.eval()
+                with torch.no_grad():
+                    va_pred = net(
+                        x_va_t.to(device), p_va_t.to(device), b_va_use.to(device), l_va_t.to(device)
+                    )[0].cpu().numpy().astype(np.float64)
+                    va_m_seeds.append(_row_zscore(va_pred))
+                    if do_test and x_te_t is not None and p_te_t is not None and b_te_use is not None and l_te_t is not None:
+                        chunks = []
+                        for cs in range(0, len(x_te_t), 512):
+                            ce = min(cs + 512, len(x_te_t))
+                            chunks.append(
+                                net(
+                                    x_te_t[cs:ce].to(device), p_te_t[cs:ce].to(device),
+                                    b_te_use[cs:ce].to(device), l_te_t[cs:ce].to(device),
+                                )[0].cpu().numpy().astype(np.float64)
+                            )
+                        te_m_seeds.append(_row_zscore(np.vstack(chunks)))
+            va_out = _row_zscore(np.mean(va_m_seeds, axis=0))
+            te_out = _row_zscore(np.mean(te_m_seeds, axis=0)) if te_m_seeds else None
+            return va_out, te_out
 
-        oof_mlp[va_m] = _row_zscore(np.mean(va_m_seeds, axis=0))
-        if do_test and te_mlp is not None:
-            te_mlp += _row_zscore(np.mean(te_m_seeds, axis=0)) / 10.0
+        if use_hybrid:
+            va_h, te_h = _train_mlp_head(pure_pearson=False)
+            oof_mlp[va_m] = va_h
+            if do_test and te_mlp is not None and te_h is not None:
+                te_mlp += te_h / 10.0
+        if use_pure and oof_mlp_pure is not None:
+            va_p, te_p = _train_mlp_head(pure_pearson=True)
+            oof_mlp_pure[va_m] = va_p
+            if do_test and te_mlp_pure is not None and te_p is not None:
+                te_mlp_pure += te_p / 10.0
+            if not use_hybrid:
+                oof_mlp[va_m] = va_p
+                if do_test and te_mlp is not None and te_p is not None:
+                    te_mlp += te_p / 10.0
 
         del x_mlp_f, x_tr_t, x_va_t, x_te_t, src_6_f
         gc.collect()
@@ -830,37 +869,72 @@ def main() -> None:
         sx = score_predictions(y_va[va_m], oof_xgb[va_m], tg_f, scored_genes)
         sl = score_predictions(y_va[va_m], oof_lgb[va_m], tg_f, scored_genes)
         sm = score_predictions(y_va[va_m], oof_mlp[va_m], tg_f, scored_genes)
-        sb = score_predictions(
-            y_va[va_m], _row_zscore(0.35 * oof_xgb[va_m] + 0.30 * oof_lgb[va_m] + 0.35 * oof_mlp[va_m]),
-            tg_f, scored_genes,
-        )
-        print(
-            f"  Fold {f:02d} ({time.perf_counter()-tf:5.1f}s): S2={r_s2[va_m].mean():.5f} -> "
-            f"XGB={sx:.5f} | LGB={sl:.5f} | MLP={sm:.5f} | Tri={sb:.5f} ({sb - r_s2[va_m].mean():+.5f})",
-            flush=True,
-        )
+        if args.mlp_mode == "quad" and oof_mlp_pure is not None:
+            sp = score_predictions(y_va[va_m], oof_mlp_pure[va_m], tg_f, scored_genes)
+            sb = score_predictions(
+                y_va[va_m],
+                _row_zscore(0.30 * oof_xgb[va_m] + 0.25 * oof_lgb[va_m] + 0.225 * oof_mlp[va_m] + 0.225 * oof_mlp_pure[va_m]),
+                tg_f, scored_genes,
+            )
+            print(
+                f"  Fold {f:02d} ({time.perf_counter()-tf:5.1f}s): S2={r_s2[va_m].mean():.5f} -> "
+                f"XGB={sx:.5f} | LGB={sl:.5f} | HybMLP={sm:.5f} | PureMLP={sp:.5f} | Quad={sb:.5f} ({sb - r_s2[va_m].mean():+.5f})",
+                flush=True,
+            )
+        else:
+            sb = score_predictions(
+                y_va[va_m], _row_zscore(0.35 * oof_xgb[va_m] + 0.30 * oof_lgb[va_m] + 0.35 * oof_mlp[va_m]),
+                tg_f, scored_genes,
+            )
+            print(
+                f"  Fold {f:02d} ({time.perf_counter()-tf:5.1f}s): S2={r_s2[va_m].mean():.5f} -> "
+                f"XGB={sx:.5f} | LGB={sl:.5f} | MLP={sm:.5f} | Tri={sb:.5f} ({sb - r_s2[va_m].mean():+.5f})",
+                flush=True,
+            )
 
-    # Nested 10-fold per-line 3-weight simplex over (3A_XGB, 3B_LGB, 3C_MLP)
-    tri_list = [oof_xgb, oof_lgb, oof_mlp]
-    v3, a3, g3 = _precompute_row_stats(tri_list, y_va, tg_va, scored_genes)
-    z_ones = np.ones((len(y_va), 1), dtype=np.float64)
-    oof_tri = np.zeros_like(oof_s2)
-    tri_weights: dict[str, list[float]] = {}
-    for ln in SCORED_LINES:
-        lm = lines_arr == ln
-        for f in range(10):
-            tr, va = lm & (fold_ids != f) & v3, lm & (fold_ids == f)
-            th = _fit_gated_simplex(a3[tr], g3[tr], z_ones[tr], l2_gate=0.0)
-            oof_tri[va] = _apply_gated_simplex([p[va] for p in tri_list], z_ones[va], th)
-        th_full = _fit_gated_simplex(a3[lm & v3], g3[lm & v3], z_ones[lm & v3], l2_gate=0.0)
-        ex = np.exp(th_full[0] - np.max(th_full[0]))
-        tri_weights[ln] = [round(float(x), 3) for x in ex / ex.sum()]
-    oof_tri = _row_zscore(oof_tri)
+    def _fit_nested_tri_blend(
+        c_list: list[np.ndarray], te_c_list: list[np.ndarray] | None
+    ) -> tuple[np.ndarray, np.ndarray | None, dict[str, list[float]]]:
+        v_c, a_c, g_c = _precompute_row_stats(c_list, y_va, tg_va, scored_genes)
+        z_1 = np.ones((len(y_va), 1), dtype=np.float64)
+        oof_b = np.zeros_like(oof_s2)
+        w_map: dict[str, list[float]] = {}
+        te_b = None
+        te_lines_arr = bundle.test_df["line"].to_numpy() if te_c_list is not None else None
+        z_te_1 = np.ones((len(te_lines_arr), 1), dtype=np.float64) if te_lines_arr is not None else None
+        if te_c_list is not None:
+            te_b = np.zeros_like(te_c_list[0])
+        for ln in SCORED_LINES:
+            lm = lines_arr == ln
+            for f in range(10):
+                tr, va = lm & (fold_ids != f) & v_c, lm & (fold_ids == f)
+                th = _fit_gated_simplex(a_c[tr], g_c[tr], z_1[tr], l2_gate=0.0)
+                oof_b[va] = _apply_gated_simplex([p[va] for p in c_list], z_1[va], th)
+            th_full = _fit_gated_simplex(a_c[lm & v_c], g_c[lm & v_c], z_1[lm & v_c], l2_gate=0.0)
+            ex = np.exp(th_full[0] - np.max(th_full[0]))
+            w_map[ln] = [round(float(x), 3) for x in ex / ex.sum()]
+            if te_b is not None and te_c_list is not None and te_lines_arr is not None and z_te_1 is not None:
+                te_l = te_lines_arr == ln
+                te_b[te_l] = _apply_gated_simplex([p[te_l] for p in te_c_list], z_te_1[te_l], th_full)
+        return _row_zscore(oof_b), (_row_zscore(te_b) if te_b is not None else None), w_map
+
+    te_tri_h_in = [_row_zscore(te_xgb), _row_zscore(te_lgb), _row_zscore(te_mlp)] if (do_test and te_xgb is not None and te_lgb is not None and te_mlp is not None) else None
+    oof_tri, te_final, tri_weights = _fit_nested_tri_blend([oof_xgb, oof_lgb, oof_mlp], te_tri_h_in)
+
+    oof_tri_pure = te_final_pure = pure_weights = None
+    if args.mlp_mode == "quad" and oof_mlp_pure is not None:
+        te_tri_p_in = [_row_zscore(te_xgb), _row_zscore(te_lgb), _row_zscore(te_mlp_pure)] if (do_test and te_xgb is not None and te_lgb is not None and te_mlp_pure is not None) else None
+        oof_tri_pure, te_final_pure, pure_weights = _fit_nested_tri_blend([oof_xgb, oof_lgb, oof_mlp_pure], te_tri_p_in)
+        oof_final = _row_zscore(0.5 * oof_tri + 0.5 * oof_tri_pure)
+        if te_final is not None and te_final_pure is not None:
+            te_final = _row_zscore(0.5 * te_final + 0.5 * te_final_pure)
+    else:
+        oof_final = oof_tri
 
     mx, rx = score_predictions(y_va, oof_xgb, tg_va, scored_genes, return_per_entry=True)
     ml, rl = score_predictions(y_va, oof_lgb, tg_va, scored_genes, return_per_entry=True)
     mm, rm = score_predictions(y_va, oof_mlp, tg_va, scored_genes, return_per_entry=True)
-    mt, rt = score_predictions(y_va, oof_tri, tg_va, scored_genes, return_per_entry=True)
+    mt, rt = score_predictions(y_va, oof_final, tg_va, scored_genes, return_per_entry=True)
     wins_s2 = sum(1 for f in range(10) if rt[fold_ids == f].mean() > r_s2[fold_ids == f].mean())
     wins_l2 = sum(1 for f in range(10) if rt[fold_ids == f].mean() > r_l2[fold_ids == f].mean())
     pl = {ln: float(rt[lines_arr == ln].mean()) for ln in SCORED_LINES}
@@ -874,45 +948,48 @@ def main() -> None:
     print(f"  Stage 3A XGB (dyn beta_hat, t={args.n_trees:3d})  : {mx:.5f} | {pl_x}")
     print(f"  Stage 3B LGB (dyn beta_hat, t={args.n_trees:3d})  : {ml:.5f} | {pl_l}")
     print(f"  Stage 3C Beta-Hybrid Pearson+MSE MLP: {mm:.5f} | {pl_m}")
-    print(
-        f"  Stage 3 Tri-Family Simplex Blend    : {mt:.5f} "
-        f"(vs L2={mt - m_l2:+.5f} [{wins_l2}/10], vs S2={mt - m_s2:+.5f} [{wins_s2}/10])"
-    )
-    print(f"  Per-line Tri: { {k: round(v, 4) for k, v in pl.items()} }")
-    print(f"  Learned (XGB, LGB, MLP) weights: {tri_weights}")
+    if args.mlp_mode == "quad" and oof_mlp_pure is not None and oof_tri_pure is not None:
+        mp, rp = score_predictions(y_va, oof_mlp_pure, tg_va, scored_genes, return_per_entry=True)
+        pl_p = {ln: round(float(rp[lines_arr == ln].mean()), 4) for ln in SCORED_LINES}
+        m_th = score_predictions(y_va, oof_tri, tg_va, scored_genes)
+        m_tp = score_predictions(y_va, oof_tri_pure, tg_va, scored_genes)
+        print(f"  Stage 3D Pure-Pearson Residual MLP  : {mp:.5f} | {pl_p}")
+        print(f"  Tri-Hybrid ({m_th:.5f}) + Tri-Pure ({m_tp:.5f}) -> Quad 50/50 Blend: {mt:.5f} "
+              f"(vs L2={mt - m_l2:+.5f} [{wins_l2}/10], vs S2={mt - m_s2:+.5f} [{wins_s2}/10])")
+        print(f"  Per-line Quad: { {k: round(v, 4) for k, v in pl.items()} }")
+        print(f"  Learned Hybrid weights: {tri_weights} | Pure weights: {pure_weights}")
+    else:
+        print(
+            f"  Stage 3 Tri-Family Simplex Blend    : {mt:.5f} "
+            f"(vs L2={mt - m_l2:+.5f} [{wins_l2}/10], vs S2={mt - m_s2:+.5f} [{wins_s2}/10])"
+        )
+        print(f"  Per-line Tri: { {k: round(v, 4) for k, v in pl.items()} }")
+        print(f"  Learned (XGB, LGB, MLP) weights: {tri_weights}")
 
     if args.save_oof:
-        np.savez_compressed(
-            oof_dir / args.save_oof,
+        save_kwargs = dict(
             val_idx=val_idx,
-            preds=oof_tri.astype(np.float32),
+            preds=oof_final.astype(np.float32),
             preds_xgb=oof_xgb.astype(np.float32),
             preds_lgb=oof_lgb.astype(np.float32),
             preds_mlp=oof_mlp.astype(np.float32),
             fold_ids=fold_ids,
             k_scored=k_scored,
         )
+        if oof_mlp_pure is not None:
+            save_kwargs["preds_mlp_pure"] = oof_mlp_pure.astype(np.float32)
+        np.savez_compressed(oof_dir / args.save_oof, **save_kwargs)
         print(f"Saved OOF bundle: {oof_dir / args.save_oof}")
 
-    if do_test and args.save_sub and te_xgb is not None and te_lgb is not None and te_mlp is not None:
-        te_list_3 = [_row_zscore(te_xgb), _row_zscore(te_lgb), _row_zscore(te_mlp)]
-        te_lines = bundle.test_df["line"].to_numpy()
-        z_te_ones = np.ones((len(te_lines), 1), dtype=np.float64)
-        te_final = np.zeros_like(te_list_3[0])
-        for ln in SCORED_LINES:
-            tr_l = (lines_arr == ln) & v3
-            te_l = te_lines == ln
-            th = _fit_gated_simplex(a3[tr_l], g3[tr_l], z_ones[tr_l], l2_gate=0.0)
-            te_final[te_l] = _apply_gated_simplex([p[te_l] for p in te_list_3], z_te_ones[te_l], th)
-        te_final = _row_zscore(te_final)
+    if do_test and args.save_sub and te_final is not None:
         out_path, report = write_test_submission(bundle, te_final, args.save_sub)
         print(f"\nSaved validated submission (NOT submitted): {out_path}")
         for k, v in report.items():
             print(f"  {k}: {v}")
         if args.log:
             exp_id = append_experiment_row(
-                title=f"unified_curriculum_3stage_tri_{len(tags)}m",
-                model_family="Curriculum3StageTriMeta",
+                title=f"unified_3stage_{args.mlp_mode}_{len(tags)}m",
+                model_family=f"Unified3Stage_{args.mlp_mode}",
                 cv_scheme="cross_line_10fold",
                 cv_pearson=mt,
                 script="scripts/level3_unified_curriculum.py",
@@ -922,7 +999,7 @@ def main() -> None:
                 exp_id=exp_id,
                 filename=args.save_sub,
                 cv_pearson=mt,
-                notes=f"unified_curriculum_3stage_tri_{len(tags)}m; constant_rows={report['n_constant_rows']}",
+                notes=f"unified_3stage_{args.mlp_mode}_{len(tags)}m; constant_rows={report['n_constant_rows']}",
             )
 
 
