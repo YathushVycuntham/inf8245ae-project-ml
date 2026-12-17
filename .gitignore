@@ -10,8 +10,9 @@ dist/
 .pytest_cache/
 .ruff_cache/
 
-# Jupyter
+# Jupyter & CatBoost
 .ipynb_checkpoints/
+catboost_info/
 
 # Secrets & personal workspace
 .env

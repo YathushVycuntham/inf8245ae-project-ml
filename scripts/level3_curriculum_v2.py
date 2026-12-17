@@ -72,10 +72,14 @@ TAG_TO_SUBFILE: dict[str, str] = {
     "step17_gpu_bioaug_crossline_attn_source_only": "SUB-025_step17_gpu_bioaug_crossline_attn.csv",
     "step18_gpu_bioaug_raw6546_source_only": "SUB-026_step18_gpu_bioaug_raw6546.csv",
     "step19_gpu_swa_grok_attn_source_only": "SUB-028_step19_gpu_swa_grok_attn.csv",
+    "step19b_gpu_swa_grok_attn_fulltest_source_only": "SUB-061_step19b_gpu_swa_grok_attn_fulltest.csv",
     "step20_gpu_swa_grok_raw6546_source_only": "SUB-029_step20_gpu_swa_grok_raw6546.csv",
+    "step20b_gpu_swa_grok_raw6546_fulltest_source_only": "SUB-062_step20b_gpu_swa_grok_raw6546_fulltest.csv",
     "step21_gpu_unified_moe_source_only": "SUB-031_step21_gpu_unified_moe.csv",
     "step22_gpu_flow_bridge_source_only": "SUB-032_step22_gpu_flow_bridge.csv",
+    "step22b_gpu_flow_bridge_fulltest_source_only": "SUB-059_step22b_gpu_flow_bridge_fulltest.csv",
     "step23_gpu_attn_raw6546_source_only": "SUB-033_step23_gpu_attn_raw6546.csv",
+    "step23b_gpu_attn_raw6546_fulltest_source_only": "SUB-060_step23b_gpu_attn_raw6546_fulltest.csv",
     "step26_gpu_unified_moe4_source_only": "SUB-039_step26_gpu_unified_moe4.csv",
     "step26b_gpu_unified_moe4_fulltest_source_only": "SUB-051_step26b_gpu_unified_moe4_fulltest.csv",
     "step27_gpu_fitness_moe4_source_only": "SUB-042_step27_gpu_fitness_moe4.csv",
@@ -83,6 +87,11 @@ TAG_TO_SUBFILE: dict[str, str] = {
     "step29_gpu_fitness_attn_raw6546_source_only": "SUB-044_step29_gpu_fitness_attn_raw6546.csv",
     "step30_cpu_multiview_gp_source_only": "SUB-045_step30_cpu_multiview_gp.csv",
     "step31_gpu_pairwise_poe_source_only": "SUB-046_step31_gpu_pairwise_poe.csv",
+    "step32_gpu_crossgene_dit_source_only": "SUB-053_step32_gpu_crossgene_dit.csv",
+    "step33_gpu_crossgene_axial_source_only": "SUB-054_step33_gpu_crossgene_axial.csv",
+    "step34_gpu_latent_ddim_source_only": "SUB-055_step34_gpu_latent_ddim.csv",
+    "step35_cpu_noise_ridge_source_only": "SUB-057_step35_cpu_noise_ridge.csv",
+    "step36_complex_twin_eb_source_only": "SUB-065_step36_complex_twin_eb.csv",
 }
 
 
