@@ -92,6 +92,13 @@ TAG_TO_SUBFILE: dict[str, str] = {
     "step34_gpu_latent_ddim_source_only": "SUB-055_step34_gpu_latent_ddim.csv",
     "step35_cpu_noise_ridge_source_only": "SUB-057_step35_cpu_noise_ridge.csv",
     "step36_complex_twin_eb_source_only": "SUB-065_step36_complex_twin_eb.csv",
+    "step39_gpu_perturb_icl_source_only": "SUB-070_step39_gpu_perturb_icl.csv",
+    "step40_gpu_pathway_perceiver_source_only": "SUB-071_step40_gpu_pathway_perceiver.csv",
+    "step40b_gpu_pathway_perceiver_v2_source_only": "SUB-076_step40b_gpu_pathway_perceiver_v2.csv",
+    "step41_gpu_systema_tensor_source_only": "SUB-072_step41_gpu_systema_tensor.csv",
+    "step41b_gpu_systema_tensor_v2_source_only": "SUB-073_step41b_gpu_systema_tensor_v2.csv",
+    "step42_gpu_rectified_flow_icl_source_only": "SUB-074_step42_gpu_rectified_flow_icl.csv",
+    "step43_gpu_perturb_icl_v2_source_only": "SUB-079_step43_gpu_perturb_icl_v2.csv",
 }
 
 

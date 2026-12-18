@@ -16,6 +16,7 @@ catboost_info/
 
 # Secrets & personal workspace
 .env
+.env*
 kaggle.json
 /.local/
 
