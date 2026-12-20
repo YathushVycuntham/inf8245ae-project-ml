@@ -121,7 +121,10 @@ def assemble_checkpoints(
         m68 = {int(v): i for i, v in enumerate(d68["val_idx"])}
         p68 = row_zscore(np.vstack([d68["preds"][m68[int(v)]] for v in all_vi]))
         pnew = row_zscore(oof_all)
-        corr = float(np.corrcoef(p68.ravel(), pnew.ravel())[0, 1])
+        af = p68.ravel().astype(np.float64)
+        bf = pnew.ravel().astype(np.float64)
+        ac, bc = af - af.mean(), bf - bf.mean()
+        corr = float(np.dot(ac, bc) / max(np.linalg.norm(ac) * np.linalg.norm(bc), 1e-12))
         s68, _ = score_pearson_fast(y_oof, p68, meta_oof["target_gene"].tolist(), scored_genes)
         print(f"vs SUB-068 ({s68:.5f}): corr={corr:.4f}")
         for a in (0.03, 0.06, 0.10):

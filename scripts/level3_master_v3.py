@@ -29,6 +29,7 @@ import pandas as pd
 import torch
 import xgboost as xgb
 from catboost import CatBoostRegressor, Pool
+from scipy.optimize import minimize
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
@@ -189,12 +190,69 @@ def _paired_gene_bootstrap(
     return float(diffs.mean()), float(diffs.std()), float((diffs > 0).mean())
 
 
+def compute_col_impact_stats(
+    pool_lines: np.ndarray,
+    y500_pool: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fold-strict per-scored-line output-column RMS & positive fraction (4, 500).
+    Resolves Cédric's EDA §6 Simpson's paradox (baseline has rho=0.069 with impact within scored genes).
+    """
+    col_rms = np.zeros((4, y500_pool.shape[1]), dtype=np.float32)
+    col_fpos = np.zeros((4, y500_pool.shape[1]), dtype=np.float32)
+    for li, ln in enumerate(SCORED_LINES):
+        m = pool_lines == ln
+        sub = y500_pool[m]
+        valid = ~np.isnan(sub)
+        cnt = np.maximum(valid.sum(axis=0), 1)
+        s_clean = np.where(valid, sub, 0.0)
+        col_rms[li] = np.sqrt((s_clean * s_clean).sum(axis=0) / cnt).astype(np.float32)
+        col_fpos[li] = ((s_clean > 0.0) & valid).sum(axis=0).astype(np.float32) / cnt
+    return col_rms, col_fpos
+
+
+def compute_eda_source_features(
+    query_lines: np.ndarray,
+    query_genes: np.ndarray,
+    pool_meta: pd.DataFrame,
+    y500_pool: np.ndarray,
+    g2c: dict[str, int],
+) -> np.ndarray:
+    """Compute 5 leak-free, test-available source-regime features from Cédric's EDA:
+    [pairwise_src_agree_mean, pairwise_src_agree_min, src_row_mean, src_frac_pos, target_in_genes].
+    """
+    y_clean = np.nan_to_num(y500_pool.astype(np.float64, copy=False), nan=0.0)
+    by_g: dict[str, list[tuple[str, int]]] = {}
+    p_lines = pool_meta["line"].astype(str).to_numpy()
+    p_genes = pool_meta["target_gene"].astype(str).to_numpy()
+    for ri in range(len(p_genes)):
+        by_g.setdefault(p_genes[ri], []).append((p_lines[ri], ri))
+    out = np.zeros((len(query_genes), 5), dtype=np.float64)
+    for i, (tl, g) in enumerate(zip(query_lines, query_genes)):
+        tl_s, g_s = str(tl), str(g)
+        out[i, 4] = 1.0 if g_s in g2c else 0.0
+        srcs = [ri for sl, ri in by_g.get(g_s, []) if sl != tl_s]
+        if not srcs:
+            continue
+        mat = y_clean[srcs]
+        out[i, 2] = float(np.mean(mat))
+        out[i, 3] = float(np.mean(mat > 0.0))
+        if len(srcs) >= 2:
+            mc = mat - mat.mean(axis=1, keepdims=True)
+            mu = mc / np.maximum(np.linalg.norm(mc, axis=1, keepdims=True), 1e-12)
+            cm = mu @ mu.T
+            vals = cm[np.triu_indices(len(srcs), k=1)]
+            out[i, 0] = float(vals.mean())
+            out[i, 1] = float(vals.min())
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Master 3-Stage Meta-Pipeline v3.")
     parser.add_argument("--tags", nargs="+", default=DEFAULT_TAGS_13_FLOW)
     parser.add_argument("--l2-gate", type=float, default=0.30)
     parser.add_argument("--l2-ulm", type=float, default=0.002)
     parser.add_argument("--l2-blend", type=float, default=0.02)
+    parser.add_argument("--kl-blend", type=float, default=5e-4, help="KL-to-uniform shrinkage tau for Stage-4 simplex (fixes dead-no-op l2_blend).")
     parser.add_argument("--n-trees", type=int, default=200)
     parser.add_argument("--cb-iters", type=int, default=550)
     parser.add_argument("--cb-depth", type=int, default=5)
@@ -208,8 +266,12 @@ def main() -> None:
     parser.add_argument("--dual-deg", action="store_true", help="Add DEG-weighted (1 + deg_alpha*|y_z|) XGB/LGB/CAT heads.")
     parser.add_argument("--deg-alpha", type=float, default=0.50)
     parser.add_argument("--use-complex-eb", action="store_true", help="Feed leak-free Step 36 Protein-Complex & Twin EB features into all Stage-3 heads.")
+    parser.add_argument("--use-eda-feats", action="store_true", help="Feed 5 leak-free source-agreement/sign/missingness EDA features into Stages 1-3.")
+    parser.add_argument("--gpu-trees", action="store_true", help="Run XGBoost and CatBoost on CUDA GPU when available (~5x speedup).")
     parser.add_argument("--skip-catboost", action="store_true")
     parser.add_argument("--skip-xform", action="store_true")
+    parser.add_argument("--pure-xform", action="store_true", help="Add Stage-3F Noise-Robust Pure-Pearson Cross-Gene Transformer (SWA + u_lm orthogonality lock + jitter).")
+    parser.add_argument("--only-pxform", action="store_true", help="Fast path: skip GBDTs/MLPs/HybXForm and train ONLY PureXForm (for XL scaling).")
     parser.add_argument("--skip-test", action="store_true")
     parser.add_argument("--save-sub", type=str, default=None)
     parser.add_argument("--save-oof", type=str, default=None)
@@ -238,9 +300,13 @@ def main() -> None:
         d = np.load(oof_dir / f"{tag}_cross_line_10fold.npz")
         if val_idx is None:
             val_idx, fold_ids, k_scored = d["val_idx"], d["fold_ids"], d["k_scored"]
+            preds_arr = d["preds"].astype(np.float64)
+        elif np.array_equal(val_idx, d["val_idx"]):
+            preds_arr = d["preds"].astype(np.float64)
         else:
-            assert np.array_equal(val_idx, d["val_idx"])
-        base_list.append(_row_zscore(d["preds"].astype(np.float64)))
+            idx_map = {int(v): i for i, v in enumerate(d["val_idx"])}
+            preds_arr = d["preds"][[idx_map[int(v)] for v in val_idx]].astype(np.float64)
+        base_list.append(_row_zscore(preds_arr))
 
     assert val_idx is not None and fold_ids is not None and k_scored is not None
     meta_va = bundle.meta.iloc[val_idx].reset_index(drop=True)
@@ -324,9 +390,26 @@ def main() -> None:
         src_has_va, src_lnc_va, src_c_va, src_rms_va
     )
 
+    eda_va = np.zeros((n_va, 5), dtype=np.float64)
+    eda_mu = np.zeros((1, 5), dtype=np.float64)
+    eda_sd = np.ones((1, 5), dtype=np.float64)
+    if args.use_eda_feats:
+        for f in range(10):
+            va_m = fold_ids == f
+            pool_m = full_folds != f
+            eda_va[va_m] = compute_eda_source_features(
+                lines_arr[va_m], meta_va["target_gene"].to_numpy()[va_m],
+                bundle.meta.loc[pool_m], y500_all[pool_m], g2c,
+            )
+        eda_mu = eda_va.mean(axis=0, keepdims=True)
+        eda_sd = np.maximum(eda_va.std(axis=0, keepdims=True), 1e-6)
+        eda_va_z = (eda_va - eda_mu) / eda_sd
+    else:
+        eda_va_z = np.zeros((n_va, 0), dtype=np.float64)
+
     # === STAGE 1: Rich Context-Gated Simplex ===
     z_orig_va = _build_gate_features(k_scored, [None] * len(base_list), base_list, b_expr_z)
-    z_rich_va = np.hstack([z_orig_va, src_has_va, mean_lnc_va, min_lnc_va, mean_c_va, mean_rms_va])
+    z_rich_va = np.hstack([z_orig_va, src_has_va, mean_lnc_va, min_lnc_va, mean_c_va, mean_rms_va, eda_va_z])
     valid_all, a_all, g_all = _precompute_row_stats(base_list, y_va, tg_va, scored_genes)
     oof_l2 = np.zeros_like(base_list[0])
     for ln in SCORED_LINES:
@@ -364,6 +447,7 @@ def main() -> None:
         (k_scored == 1).astype(np.float64)[:, None],
         (k_scored == 3).astype(np.float64)[:, None],
         b_expr_z[:, None],
+        eda_va_z,
     ])
     oof_s2 = np.zeros_like(oof_l2)
     for ln in SCORED_LINES:
@@ -380,11 +464,17 @@ def main() -> None:
     # Distribution-aligned disagreement & rho features (OOF <-> Test parity)
     dis_va = _compute_aligned_disagreement(base_list, tags, lines_arr)
     c_s2_va = np.sum(oof_s2 * u_mat_va, axis=1, keepdims=True)
-    c_std_m_va_z = (np.log(np.maximum(c_std_m_va.ravel(), 1e-5)) - float(np.log(np.maximum(c_std_m_va.ravel(), 1e-5)).mean())) / max(float(np.log(np.maximum(c_std_m_va.ravel(), 1e-5)).std()), 1e-6)
+    c_std_m_va_z = np.zeros(n_va, dtype=np.float64)
+    for ln in SCORED_LINES:
+        lm = lines_arr == ln
+        lv = np.log(np.maximum(c_std_m_va.ravel()[lm], 1e-5))
+        c_std_m_va_z[lm] = (lv - float(lv.mean())) / max(float(lv.std()), 1e-6)
     x_rho_va = _build_rho_features(
         dis_va, c_s2_va, c_std_m_va_z, k_scored, src_has_va,
         mean_lnc_va, min_lnc_va, mean_rms_va, kd_base, kd_base_diff,
     )
+    if args.use_eda_feats:
+        x_rho_va = np.hstack([x_rho_va, eda_va])
 
     mlp_static_va = _build_mlp_static_tensor(
         oof_s2, oof_l2, base_list, dis_va, lines_idx, k_scored, kd_base, kd_base_diff,
@@ -396,7 +486,7 @@ def main() -> None:
     do_test = (not args.skip_test) and (not args.group_kfold) and (args.save_sub is not None)
     te_list = te_l2 = te_s2 = te_lines_idx = dis_te = x_rho_te = src_6_te = x_mlp_te_np = None
     k_te = kd_base_te = kd_base_diff_te = mean_lnc_te = min_lnc_te = mean_c_te = mean_rms_te = None
-    te_pref_id = same_fam_te = None
+    te_pref_id = same_fam_te = eda_te = None
     if do_test:
         te_list = [
             _row_zscore(pd.read_csv(sub_dir / TAG_TO_SUBFILE[t])[scored_genes].to_numpy(dtype=np.float64))
@@ -414,9 +504,14 @@ def main() -> None:
         b_expr_te_z = (kd_base_te - kd_base.mean()) / max(float(kd_base.std()), 1e-6)
         sh_te, sl_te, sc_te, sr_te = compute_source_bio_features(te_lines, te_genes, bundle.meta, y500_all, u_lm_500)
         mean_lnc_te, min_lnc_te, mean_c_te, mean_rms_te = _summarize_src_bio(sh_te, sl_te, sc_te, sr_te)
+        if args.use_eda_feats:
+            eda_te = compute_eda_source_features(te_lines, te_genes, bundle.meta, y500_all, g2c)
+            eda_te_z = (eda_te - eda_mu) / eda_sd
+        else:
+            eda_te_z = np.zeros((len(te_lines), 0), dtype=np.float64)
         z_rich_te = np.hstack([
             _build_gate_features(k_te, [None] * len(te_list), te_list, b_expr_te_z),
-            sh_te, mean_lnc_te, min_lnc_te, mean_c_te, mean_rms_te,
+            sh_te, mean_lnc_te, min_lnc_te, mean_c_te, mean_rms_te, eda_te_z,
         ])
         te_l2 = np.zeros_like(te_list[0])
         for ln in SCORED_LINES:
@@ -434,6 +529,7 @@ def main() -> None:
             (k_te == 1).astype(np.float64)[:, None],
             (k_te == 3).astype(np.float64)[:, None],
             b_expr_te_z[:, None],
+            eda_te_z,
         ])
         te_s2 = np.zeros_like(te_l2)
         for ln in SCORED_LINES:
@@ -444,12 +540,17 @@ def main() -> None:
             )
         dis_te = _compute_aligned_disagreement(te_list, tags, te_lines)
         c_s2_te = np.sum(te_s2 * u_mat_te, axis=1, keepdims=True)
-        lv_te = np.log(np.maximum(c_std_m_te.ravel(), 1e-5))
-        c_std_m_te_z = (lv_te - float(lv_te.mean())) / max(float(lv_te.std()), 1e-6)
+        c_std_m_te_z = np.zeros(len(te_lines), dtype=np.float64)
+        for ln in SCORED_LINES:
+            lm_t = te_lines == ln
+            lv_te = np.log(np.maximum(c_std_m_te.ravel()[lm_t], 1e-5))
+            c_std_m_te_z[lm_t] = (lv_te - float(lv_te.mean())) / max(float(lv_te.std()), 1e-6)
         x_rho_te = _build_rho_features(
             dis_te, c_s2_te, c_std_m_te_z, k_te, sh_te,
             mean_lnc_te, min_lnc_te, mean_rms_te, kd_base_te, kd_base_diff_te,
         )
+        if args.use_eda_feats and eda_te is not None:
+            x_rho_te = np.hstack([x_rho_te, eda_te])
         te_prefs = [_extract_prefix(g_sym_map.get(str(g), "")) for g in te_genes]
         te_pref_id = np.array([p2id.get(p, 0) for p in te_prefs], dtype=np.int32)
         same_fam_te = np.array([[(tp != "" and tp == op) for op in out_prefs] for tp in te_prefs], dtype=bool)
@@ -543,8 +644,18 @@ def main() -> None:
                 t_eb_te.astype(np.float32),
             ], axis=-1)
             x_mlp_te_np = np.concatenate([x_mlp_te_np, eb_te_stack], axis=-1)
+        if args.use_eda_feats and do_test and x_mlp_te_np is not None and eda_te is not None:
+            eda_te_3d = np.broadcast_to(eda_te.astype(np.float32)[:, None, :], (len(eda_te), 500, 5))
+            crms_full, cfpos_full = compute_col_impact_stats(bundle.meta["line"].astype(str).to_numpy(), y500_all)
+            col_te_3d = np.stack([crms_full[te_lines_idx], cfpos_full[te_lines_idx]], axis=-1)
+            x_mlp_te_np = np.concatenate([x_mlp_te_np, eda_te_3d, col_te_3d], axis=-1)
         del x_orth_eb, yz_orth_eb, yz_all_f
         gc.collect()
+    elif args.use_eda_feats and do_test and x_mlp_te_np is not None and eda_te is not None:
+        eda_te_3d = np.broadcast_to(eda_te.astype(np.float32)[:, None, :], (len(eda_te), 500, 5))
+        crms_full, cfpos_full = compute_col_impact_stats(bundle.meta["line"].astype(str).to_numpy(), y500_all)
+        col_te_3d = np.stack([crms_full[te_lines_idx], cfpos_full[te_lines_idx]], axis=-1)
+        x_mlp_te_np = np.concatenate([x_mlp_te_np, eda_te_3d, col_te_3d], axis=-1)
 
     # === STAGE 3: Multi-Family Meta-Ensemble (with optional Exp A4 DEG-weighted dual GBDTs) ===
     oof_xgb = np.zeros_like(oof_s2)
@@ -556,6 +667,7 @@ def main() -> None:
     oof_mlp_h = np.zeros_like(oof_s2)
     oof_mlp_p = np.zeros_like(oof_s2)
     oof_xform = np.zeros_like(oof_s2) if not args.skip_xform else None
+    oof_pxform = np.zeros_like(oof_s2) if args.pure_xform else None
 
     te_xgb = np.zeros_like(te_s2) if do_test else None
     te_lgb = np.zeros_like(te_s2) if do_test else None
@@ -566,10 +678,11 @@ def main() -> None:
     te_mlp_h = np.zeros_like(te_s2) if do_test else None
     te_mlp_p = np.zeros_like(te_s2) if do_test else None
     te_xform = np.zeros_like(te_s2) if (do_test and not args.skip_xform) else None
+    te_pxform = np.zeros_like(te_s2) if (do_test and args.pure_xform) else None
 
     xgb_params = {
         "tree_method": "hist",
-        "device": "cpu",
+        "device": "cuda" if (args.gpu_trees and use_cuda) else "cpu",
         "objective": "reg:squarederror",
         "learning_rate": 0.025,
         "max_depth": 4,
@@ -677,6 +790,18 @@ def main() -> None:
             x_va_df["complex_eb_norm"] = np.repeat(c_eb_norm_oof[va_m], 500).astype(np.float32)
             x_va_df["complex_eb_diff"] = (c_eb_oof[va_m] - oof_s2[va_m]).ravel().astype(np.float32)
             x_va_df["twin_eb"] = t_eb_oof[va_m].ravel().astype(np.float32)
+        crms_f = cfpos_f = None
+        if args.use_eda_feats:
+            crms_f, cfpos_f = compute_col_impact_stats(
+                bundle.meta.loc[pool_m, "line"].astype(str).to_numpy(), y500_all[pool_m]
+            )
+            for ei, ename in enumerate(("eda_agree_mean", "eda_agree_min", "eda_src_mean", "eda_src_fpos", "eda_in_genes")):
+                x_tr_df[ename] = np.repeat(eda_va[tr_m, ei], 500).astype(np.float32)
+                x_va_df[ename] = np.repeat(eda_va[va_m, ei], 500).astype(np.float32)
+            x_tr_df["col_rms_fold"] = crms_f[lines_idx[tr_m]].ravel()
+            x_tr_df["col_fpos_fold"] = cfpos_f[lines_idx[tr_m]].ravel()
+            x_va_df["col_rms_fold"] = crms_f[lines_idx[va_m]].ravel()
+            x_va_df["col_fpos_fold"] = cfpos_f[lines_idx[va_m]].ravel()
         y_tr_1d = y_tz_zero[tr_m].ravel().astype(np.float32)
         valid_tr = y_mask[tr_m].ravel()
 
@@ -694,6 +819,11 @@ def main() -> None:
                 x_te_df["complex_eb_norm"] = np.repeat(c_eb_norm_te, 500).astype(np.float32)
                 x_te_df["complex_eb_diff"] = (c_eb_te - te_s2).ravel().astype(np.float32)
                 x_te_df["twin_eb"] = t_eb_te.ravel().astype(np.float32)
+            if args.use_eda_feats and eda_te is not None and crms_f is not None and cfpos_f is not None:
+                for ei, ename in enumerate(("eda_agree_mean", "eda_agree_min", "eda_src_mean", "eda_src_fpos", "eda_in_genes")):
+                    x_te_df[ename] = np.repeat(eda_te[:, ei], 500).astype(np.float32)
+                x_te_df["col_rms_fold"] = crms_f[te_lines_idx].ravel()
+                x_te_df["col_fpos_fold"] = cfpos_f[te_lines_idx].ravel()
 
         # Precompute Exp A4 DEG-magnitude sample weights (normalized to mean 1.0)
         w_deg_tr = None
@@ -702,76 +832,78 @@ def main() -> None:
             w_deg_tr = (wd / float(wd.mean())).astype(np.float32)
 
         # 3A: XGBoost (Uniform + optional DEG-weighted)
-        dtr = xgb.DMatrix(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], base_margin=bm_tr_s[valid_tr], enable_categorical=True)
-        dva = xgb.DMatrix(x_va_df, base_margin=bm_va_s, enable_categorical=True)
-        dte = xgb.DMatrix(x_te_df, base_margin=bm_te_s, enable_categorical=True) if (do_test and x_te_df is not None and bm_te_s is not None) else None
-        bx = xgb.train(xgb_params, dtr, num_boost_round=args.n_trees)
-        oof_xgb[va_m] = _row_zscore(bx.predict(dva).reshape(len(va_idx_l), 500))
-        if dte is not None and te_xgb is not None:
-            te_xgb += _row_zscore(bx.predict(dte).reshape(len(bundle.test_df), 500)) / 10.0
-        del dtr, bx
-        if args.dual_deg and oof_xgb_deg is not None and w_deg_tr is not None:
-            dtr_d = xgb.DMatrix(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], base_margin=bm_tr_s[valid_tr], weight=w_deg_tr, enable_categorical=True)
-            bx_d = xgb.train(xgb_params, dtr_d, num_boost_round=args.n_trees)
-            oof_xgb_deg[va_m] = _row_zscore(bx_d.predict(dva).reshape(len(va_idx_l), 500))
-            if dte is not None and te_xgb_deg is not None:
-                te_xgb_deg += _row_zscore(bx_d.predict(dte).reshape(len(bundle.test_df), 500)) / 10.0
-            del dtr_d, bx_d
-        del dva, dte
+        if not args.only_pxform:
+            dtr = xgb.DMatrix(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], base_margin=bm_tr_s[valid_tr], enable_categorical=True)
+            dva = xgb.DMatrix(x_va_df, base_margin=bm_va_s, enable_categorical=True)
+            dte = xgb.DMatrix(x_te_df, base_margin=bm_te_s, enable_categorical=True) if (do_test and x_te_df is not None and bm_te_s is not None) else None
+            bx = xgb.train(xgb_params, dtr, num_boost_round=args.n_trees)
+            oof_xgb[va_m] = _row_zscore(bx.predict(dva).reshape(len(va_idx_l), 500))
+            if dte is not None and te_xgb is not None:
+                te_xgb += _row_zscore(bx.predict(dte).reshape(len(bundle.test_df), 500)) / 10.0
+            del dtr, bx
+            if args.dual_deg and oof_xgb_deg is not None and w_deg_tr is not None:
+                dtr_d = xgb.DMatrix(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], base_margin=bm_tr_s[valid_tr], weight=w_deg_tr, enable_categorical=True)
+                bx_d = xgb.train(xgb_params, dtr_d, num_boost_round=args.n_trees)
+                oof_xgb_deg[va_m] = _row_zscore(bx_d.predict(dva).reshape(len(va_idx_l), 500))
+                if dte is not None and te_xgb_deg is not None:
+                    te_xgb_deg += _row_zscore(bx_d.predict(dte).reshape(len(bundle.test_df), 500)) / 10.0
+                del dtr_d, bx_d
+            del dva, dte
 
-        # 3B: LightGBM (Uniform + optional DEG-weighted)
-        ltr = lgb.Dataset(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], init_score=bm_tr_s[valid_tr], free_raw_data=True)
-        bl = lgb.train(lgb_params, ltr, num_boost_round=args.n_trees)
-        oof_lgb[va_m] = _row_zscore((bm_va_s + bl.predict(x_va_df)).reshape(len(va_idx_l), 500))
-        if do_test and x_te_df is not None and bm_te_s is not None and te_lgb is not None:
-            te_lgb += _row_zscore((bm_te_s + bl.predict(x_te_df)).reshape(len(bundle.test_df), 500)) / 10.0
-        del ltr, bl
-        if args.dual_deg and oof_lgb_deg is not None and w_deg_tr is not None:
-            ltr_d = lgb.Dataset(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], init_score=bm_tr_s[valid_tr], weight=w_deg_tr, free_raw_data=True)
-            bl_d = lgb.train(lgb_params, ltr_d, num_boost_round=args.n_trees)
-            oof_lgb_deg[va_m] = _row_zscore((bm_va_s + bl_d.predict(x_va_df)).reshape(len(va_idx_l), 500))
-            if do_test and x_te_df is not None and bm_te_s is not None and te_lgb_deg is not None:
-                te_lgb_deg += _row_zscore((bm_te_s + bl_d.predict(x_te_df)).reshape(len(bundle.test_df), 500)) / 10.0
-            del ltr_d, bl_d
+            # 3B: LightGBM (Uniform + optional DEG-weighted)
+            ltr = lgb.Dataset(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], init_score=bm_tr_s[valid_tr], free_raw_data=True)
+            bl = lgb.train(lgb_params, ltr, num_boost_round=args.n_trees)
+            oof_lgb[va_m] = _row_zscore((bm_va_s + bl.predict(x_va_df)).reshape(len(va_idx_l), 500))
+            if do_test and x_te_df is not None and bm_te_s is not None and te_lgb is not None:
+                te_lgb += _row_zscore((bm_te_s + bl.predict(x_te_df)).reshape(len(bundle.test_df), 500)) / 10.0
+            del ltr, bl
+            if args.dual_deg and oof_lgb_deg is not None and w_deg_tr is not None:
+                ltr_d = lgb.Dataset(x_tr_df.loc[valid_tr], label=y_tr_1d[valid_tr], init_score=bm_tr_s[valid_tr], weight=w_deg_tr, free_raw_data=True)
+                bl_d = lgb.train(lgb_params, ltr_d, num_boost_round=args.n_trees)
+                oof_lgb_deg[va_m] = _row_zscore((bm_va_s + bl_d.predict(x_va_df)).reshape(len(va_idx_l), 500))
+                if do_test and x_te_df is not None and bm_te_s is not None and te_lgb_deg is not None:
+                    te_lgb_deg += _row_zscore((bm_te_s + bl_d.predict(x_te_df)).reshape(len(bundle.test_df), 500)) / 10.0
+                del ltr_d, bl_d
 
-        # 3C: CatBoost (Uniform + optional DEG-weighted)
-        if not args.skip_catboost and oof_cat is not None:
-            cat_cols = ["tg_family", "line", "gene"]
-            x_tr_cb = x_tr_df.loc[valid_tr].copy()
-            x_va_cb = x_va_df.copy()
-            for cc in cat_cols:
-                x_tr_cb[cc] = x_tr_cb[cc].astype(int)
-                x_va_cb[cc] = x_va_cb[cc].astype(int)
-            p_tr_cb = Pool(x_tr_cb, label=y_tr_1d[valid_tr], baseline=bm_tr_s[valid_tr], cat_features=cat_cols)
-            p_va_cb = Pool(x_va_cb, baseline=bm_va_s, cat_features=cat_cols)
-            p_te_cb = None
-            if do_test and x_te_df is not None and bm_te_s is not None:
-                x_te_cb = x_te_df.copy()
+            # 3C: CatBoost (Uniform + optional DEG-weighted)
+            if not args.skip_catboost and oof_cat is not None:
+                cat_cols = ["tg_family", "line", "gene"]
+                x_tr_cb = x_tr_df.loc[valid_tr].copy()
+                x_va_cb = x_va_df.copy()
                 for cc in cat_cols:
-                    x_te_cb[cc] = x_te_cb[cc].astype(int)
-                p_te_cb = Pool(x_te_cb, baseline=bm_te_s, cat_features=cat_cols)
-                del x_te_cb
-            cb = CatBoostRegressor(
-                iterations=args.cb_iters, learning_rate=0.03, depth=args.cb_depth, l2_leaf_reg=60.0,
-                random_seed=42 + f, task_type="CPU", thread_count=8, verbose=False,
-            )
-            cb.fit(p_tr_cb)
-            oof_cat[va_m] = _row_zscore(cb.predict(p_va_cb).reshape(len(va_idx_l), 500))
-            if p_te_cb is not None and te_cat is not None:
-                te_cat += _row_zscore(cb.predict(p_te_cb).reshape(len(bundle.test_df), 500)) / 10.0
-            del p_tr_cb, cb
-            if args.dual_deg and oof_cat_deg is not None and w_deg_tr is not None:
-                p_tr_cbd = Pool(x_tr_cb, label=y_tr_1d[valid_tr], baseline=bm_tr_s[valid_tr], weight=w_deg_tr, cat_features=cat_cols)
-                cb_d = CatBoostRegressor(
+                    x_tr_cb[cc] = x_tr_cb[cc].astype(int)
+                    x_va_cb[cc] = x_va_cb[cc].astype(int)
+                p_tr_cb = Pool(x_tr_cb, label=y_tr_1d[valid_tr], baseline=bm_tr_s[valid_tr], cat_features=cat_cols)
+                p_va_cb = Pool(x_va_cb, baseline=bm_va_s, cat_features=cat_cols)
+                p_te_cb = None
+                if do_test and x_te_df is not None and bm_te_s is not None:
+                    x_te_cb = x_te_df.copy()
+                    for cc in cat_cols:
+                        x_te_cb[cc] = x_te_cb[cc].astype(int)
+                    p_te_cb = Pool(x_te_cb, baseline=bm_te_s, cat_features=cat_cols)
+                    del x_te_cb
+                cb_kw = {"task_type": "GPU"} if (args.gpu_trees and use_cuda) else {"task_type": "CPU", "thread_count": 8}
+                cb = CatBoostRegressor(
                     iterations=args.cb_iters, learning_rate=0.03, depth=args.cb_depth, l2_leaf_reg=60.0,
-                    random_seed=142 + f, task_type="CPU", thread_count=8, verbose=False,
+                    random_seed=42 + f, verbose=False, **cb_kw,
                 )
-                cb_d.fit(p_tr_cbd)
-                oof_cat_deg[va_m] = _row_zscore(cb_d.predict(p_va_cb).reshape(len(va_idx_l), 500))
-                if p_te_cb is not None and te_cat_deg is not None:
-                    te_cat_deg += _row_zscore(cb_d.predict(p_te_cb).reshape(len(bundle.test_df), 500)) / 10.0
-                del p_tr_cbd, cb_d
-            del x_tr_cb, x_va_cb, p_va_cb, p_te_cb
+                cb.fit(p_tr_cb)
+                oof_cat[va_m] = _row_zscore(cb.predict(p_va_cb).reshape(len(va_idx_l), 500))
+                if p_te_cb is not None and te_cat is not None:
+                    te_cat += _row_zscore(cb.predict(p_te_cb).reshape(len(bundle.test_df), 500)) / 10.0
+                del p_tr_cb, cb
+                if args.dual_deg and oof_cat_deg is not None and w_deg_tr is not None:
+                    p_tr_cbd = Pool(x_tr_cb, label=y_tr_1d[valid_tr], baseline=bm_tr_s[valid_tr], weight=w_deg_tr, cat_features=cat_cols)
+                    cb_d = CatBoostRegressor(
+                        iterations=args.cb_iters, learning_rate=0.03, depth=args.cb_depth, l2_leaf_reg=60.0,
+                        random_seed=142 + f, verbose=False, **cb_kw,
+                    )
+                    cb_d.fit(p_tr_cbd)
+                    oof_cat_deg[va_m] = _row_zscore(cb_d.predict(p_va_cb).reshape(len(va_idx_l), 500))
+                    if p_te_cb is not None and te_cat_deg is not None:
+                        te_cat_deg += _row_zscore(cb_d.predict(p_te_cb).reshape(len(bundle.test_df), 500)) / 10.0
+                    del p_tr_cbd, cb_d
+                del x_tr_cb, x_va_cb, p_va_cb, p_te_cb
 
         del x_tr_df, x_va_df, x_te_df
         gc.collect()
@@ -787,6 +919,10 @@ def main() -> None:
                 t_eb_oof.astype(np.float32),
             ], axis=-1)
             x_mlp_f = np.concatenate([x_mlp_f, eb_va_stack], axis=-1)
+        if args.use_eda_feats and crms_f is not None and cfpos_f is not None:
+            eda_va_3d = np.broadcast_to(eda_va.astype(np.float32)[:, None, :], (len(eda_va), 500, 5))
+            col_va_3d = np.stack([crms_f[lines_idx], cfpos_f[lines_idx]], axis=-1)
+            x_mlp_f = np.concatenate([x_mlp_f, eda_va_3d, col_va_3d], axis=-1)
         mu_m = x_mlp_f[tr_m].mean(axis=(0, 1), keepdims=True)
         sd_m = np.maximum(x_mlp_f[tr_m].std(axis=(0, 1), keepdims=True), 1e-5)
         x_tr_t = torch.from_numpy(np.clip((x_mlp_f[tr_m] - mu_m) / sd_m, -5.0, 5.0))
@@ -807,40 +943,53 @@ def main() -> None:
             b_te_t = torch.from_numpy(beta_te_row.astype(np.float32))
             l_te_t = torch.from_numpy(te_lines_idx)
 
+        u_tr_t = torch.from_numpy(u_mat_va[tr_m].astype(np.float32))
+
         def _train_neural_refiner(
-            arch: str, pure_pearson: bool, n_seeds: int, n_epochs: int, lr: float, bs: int
+            arch: str, pure_pearson: bool, n_seeds: int, n_epochs: int, lr: float, bs: int,
+            noise_robust: bool = False,
         ) -> tuple[np.ndarray, np.ndarray | None]:
             b_tr_u = torch.ones_like(b_tr_t) if pure_pearson else b_tr_t
             b_va_u = torch.ones_like(b_va_t) if pure_pearson else b_va_t
             b_te_u = (torch.ones_like(b_te_t) if pure_pearson else b_te_t) if b_te_t is not None else None
             va_s, te_s = [], []
             amp_ok = use_cuda and (arch == "xform") and torch.cuda.is_bf16_supported()
+            swa_start = int(n_epochs * 0.72) if noise_robust else n_epochs + 1
             for s_i in range(n_seeds):
-                torch.manual_seed(42 + f * 10 + s_i * 101 + (777 if arch == "xform" else 0))
+                torch.manual_seed(42 + f * 10 + s_i * 101 + (777 if arch == "xform" else 0) + (333 if noise_robust else 0))
                 if arch == "xform":
                     net: nn.Module = CrossGeneTransformerMetaRefiner(
                         x_tr_t.shape[-1], d_model=args.xform_dim, n_heads=4, n_layers=args.xform_layers
                     ).to(device)
                 else:
                     net = DirectPearsonGeneRefiner(x_tr_t.shape[-1]).to(device)
-                opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=0.05)
+                swa_state: dict[str, torch.Tensor] | None = None
+                swa_n = 0
+                opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=0.07 if noise_robust else 0.05)
                 sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=n_epochs)
                 n_tr = len(x_tr_t)
-                for _ in range(n_epochs):
+                for ep in range(n_epochs):
                     net.train()
                     perm = torch.randperm(n_tr)
                     for st in range(0, n_tr, bs):
                         idx = perm[st : st + bs]
                         opt.zero_grad(set_to_none=True)
+                        xb = x_tr_t[idx].to(device)
+                        if noise_robust:
+                            xb = xb + 0.04 * torch.randn_like(xb)
                         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_ok):
                             pred, delta = net(
-                                x_tr_t[idx].to(device), p_tr_t[idx].to(device),
+                                xb, p_tr_t[idx].to(device),
                                 b_tr_u[idx].to(device), l_tr_t[idx].to(device),
                             )
                             yt_b = y_tr_t[idx].to(device)
                             mt_b = m_tr_t[idx].to(device)
                             if pure_pearson:
-                                loss = _pearson_loss_torch(pred.float(), yt_b, mt_b) + 0.02 * (delta.float() ** 2).mean()
+                                loss = _pearson_loss_torch(pred.float(), yt_b, mt_b) + (0.03 if noise_robust else 0.02) * (delta.float() ** 2).mean()
+                                if noise_robust:
+                                    ub = u_tr_t[idx].to(device)
+                                    ulm_drift = ((delta.float() * ub).sum(dim=1) ** 2).mean()
+                                    loss = loss + 0.05 * ulm_drift
                             else:
                                 mse = (((pred.float() - yt_b) ** 2) * mt_b).sum() / mt_b.sum().clamp(min=1.0)
                                 loss = 0.5 * _pearson_loss_torch(pred.float(), yt_b, mt_b) + 0.5 * mse + 0.02 * (delta.float() ** 2).mean()
@@ -848,6 +997,16 @@ def main() -> None:
                         torch.nn.utils.clip_grad_norm_(net.parameters(), 2.0)
                         opt.step()
                     sched.step()
+                    if ep >= swa_start:
+                        with torch.no_grad():
+                            if swa_state is None:
+                                swa_state = {k: v.detach().clone() for k, v in net.state_dict().items()}
+                            else:
+                                for k, v in net.state_dict().items():
+                                    swa_state[k].mul_(swa_n / (swa_n + 1.0)).add_(v.detach(), alpha=1.0 / (swa_n + 1.0))
+                            swa_n += 1
+                if swa_state is not None:
+                    net.load_state_dict(swa_state)
                 net.eval()
                 with torch.no_grad():
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_ok):
@@ -864,22 +1023,30 @@ def main() -> None:
             return _row_zscore(np.mean(va_s, axis=0)), (_row_zscore(np.mean(te_s, axis=0)) if te_s else None)
 
         # 3D: Hybrid & Pure-Pearson 15k MLPs
-        vh, th = _train_neural_refiner("mlp", False, args.mlp_seeds, args.mlp_epochs, 2.5e-3, 128)
-        oof_mlp_h[va_m] = vh
-        if do_test and te_mlp_h is not None and th is not None:
-            te_mlp_h += th / 10.0
+        if not args.only_pxform:
+            vh, th = _train_neural_refiner("mlp", False, args.mlp_seeds, args.mlp_epochs, 2.5e-3, 128)
+            oof_mlp_h[va_m] = vh
+            if do_test and te_mlp_h is not None and th is not None:
+                te_mlp_h += th / 10.0
 
-        vp, tp = _train_neural_refiner("mlp", True, args.mlp_seeds, args.mlp_epochs, 2.5e-3, 128)
-        oof_mlp_p[va_m] = vp
-        if do_test and te_mlp_p is not None and tp is not None:
-            te_mlp_p += tp / 10.0
+            vp, tp = _train_neural_refiner("mlp", True, args.mlp_seeds, args.mlp_epochs, 2.5e-3, 128)
+            oof_mlp_p[va_m] = vp
+            if do_test and te_mlp_p is not None and tp is not None:
+                te_mlp_p += tp / 10.0
 
         # 3E: Joint 500-Gene Cross-Gene Transformer Meta-Refiner!
-        if not args.skip_xform and oof_xform is not None:
+        if not args.only_pxform and not args.skip_xform and oof_xform is not None:
             vx, tx = _train_neural_refiner("xform", False, args.xform_seeds, args.xform_epochs, 1.8e-3, 64)
             oof_xform[va_m] = vx
             if do_test and te_xform is not None and tx is not None:
                 te_xform += tx / 10.0
+
+        # 3F: Noise-Robust Pure-Pearson Cross-Gene Transformer (SWA + u_lm orthogonality lock + jitter)
+        if args.pure_xform and oof_pxform is not None:
+            vpx, tpx = _train_neural_refiner("xform", True, args.xform_seeds, max(args.xform_epochs, 24), 1.5e-3, 64, noise_robust=True)
+            oof_pxform[va_m] = vpx
+            if do_test and te_pxform is not None and tpx is not None:
+                te_pxform += tpx / 10.0
 
         del x_mlp_f, x_tr_t, x_va_t, x_te_t, src_6_f
         if use_cuda:
@@ -903,63 +1070,99 @@ def main() -> None:
         parts.append(f"PureMLP={score_predictions(y_va[va_m], oof_mlp_p[va_m], tg_f, scored_genes):.5f}")
         if oof_xform is not None:
             parts.append(f"XForm={score_predictions(y_va[va_m], oof_xform[va_m], tg_f, scored_genes):.5f}")
+        if oof_pxform is not None:
+            parts.append(f"PureXForm={score_predictions(y_va[va_m], oof_pxform[va_m], tg_f, scored_genes):.5f}")
         print(f"  Fold {f:02d} ({time.perf_counter()-tf:5.1f}s): S2={r_s2[va_m].mean():.5f} -> " + " | ".join(parts), flush=True)
 
     # Assemble all Stage-3 heads for nested L2-regularized per-line simplex blend
-    head_names = ["XGB", "LGB"]
-    oof_heads = [oof_xgb, oof_lgb]
-    te_heads = [_row_zscore(te_xgb), _row_zscore(te_lgb)] if (do_test and te_xgb is not None and te_lgb is not None) else None
-    if oof_xgb_deg is not None:
-        head_names.append("dXGB")
-        oof_heads.append(oof_xgb_deg)
-        if te_heads is not None and te_xgb_deg is not None:
-            te_heads.append(_row_zscore(te_xgb_deg))
-    if oof_lgb_deg is not None:
-        head_names.append("dLGB")
-        oof_heads.append(oof_lgb_deg)
-        if te_heads is not None and te_lgb_deg is not None:
-            te_heads.append(_row_zscore(te_lgb_deg))
-    if oof_cat is not None:
-        head_names.append("CAT")
-        oof_heads.append(oof_cat)
-        if te_heads is not None and te_cat is not None:
-            te_heads.append(_row_zscore(te_cat))
-    if oof_cat_deg is not None:
-        head_names.append("dCAT")
-        oof_heads.append(oof_cat_deg)
-        if te_heads is not None and te_cat_deg is not None:
-            te_heads.append(_row_zscore(te_cat_deg))
-    head_names.extend(["HybMLP", "PureMLP"])
-    oof_heads.extend([oof_mlp_h, oof_mlp_p])
-    if te_heads is not None and te_mlp_h is not None and te_mlp_p is not None:
-        te_heads.extend([_row_zscore(te_mlp_h), _row_zscore(te_mlp_p)])
-    if oof_xform is not None:
-        head_names.append("XForm")
-        oof_heads.append(oof_xform)
-        if te_heads is not None and te_xform is not None:
-            te_heads.append(_row_zscore(te_xform))
+    if args.only_pxform and oof_pxform is not None:
+        head_names = ["PureXForm"]
+        oof_heads = [oof_pxform]
+        te_heads = [_row_zscore(te_pxform)] if (do_test and te_pxform is not None) else None
+    else:
+        head_names = ["XGB", "LGB"]
+        oof_heads = [oof_xgb, oof_lgb]
+        te_heads = [_row_zscore(te_xgb), _row_zscore(te_lgb)] if (do_test and te_xgb is not None and te_lgb is not None) else None
+        if oof_xgb_deg is not None:
+            head_names.append("dXGB")
+            oof_heads.append(oof_xgb_deg)
+            if te_heads is not None and te_xgb_deg is not None:
+                te_heads.append(_row_zscore(te_xgb_deg))
+        if oof_lgb_deg is not None:
+            head_names.append("dLGB")
+            oof_heads.append(oof_lgb_deg)
+            if te_heads is not None and te_lgb_deg is not None:
+                te_heads.append(_row_zscore(te_lgb_deg))
+        if oof_cat is not None:
+            head_names.append("CAT")
+            oof_heads.append(oof_cat)
+            if te_heads is not None and te_cat is not None:
+                te_heads.append(_row_zscore(te_cat))
+        if oof_cat_deg is not None:
+            head_names.append("dCAT")
+            oof_heads.append(oof_cat_deg)
+            if te_heads is not None and te_cat_deg is not None:
+                te_heads.append(_row_zscore(te_cat_deg))
+        head_names.extend(["HybMLP", "PureMLP"])
+        oof_heads.extend([oof_mlp_h, oof_mlp_p])
+        if te_heads is not None and te_mlp_h is not None and te_mlp_p is not None:
+            te_heads.extend([_row_zscore(te_mlp_h), _row_zscore(te_mlp_p)])
+        if oof_xform is not None:
+            head_names.append("XForm")
+            oof_heads.append(oof_xform)
+            if te_heads is not None and te_xform is not None:
+                te_heads.append(_row_zscore(te_xform))
+        if oof_pxform is not None:
+            head_names.append("PureXForm")
+            oof_heads.append(oof_pxform)
+            if te_heads is not None and te_pxform is not None:
+                te_heads.append(_row_zscore(te_pxform))
+
+    def _fit_kl_simplex(a_v: np.ndarray, g_v: np.ndarray, tau_kl: float = 5e-4) -> np.ndarray:
+        """Fit static simplex weights W = softmax(theta) maximizing mean Pearson - tau_kl * KL(W || Unif)."""
+        n_rows, n_m = a_v.shape
+        inv_n = 1.0 / max(n_rows, 1)
+        log_m = float(np.log(n_m))
+
+        def obj(th: np.ndarray) -> tuple[float, np.ndarray]:
+            th_c = th - float(np.max(th))
+            ex = np.exp(th_c)
+            w = ex / float(np.sum(ex))
+            num = a_v @ w
+            gw = np.einsum("ijk,k->ij", g_v, w)
+            quad = np.maximum(gw @ w, 1e-12)
+            inv_s = 1.0 / np.sqrt(quad)
+            pear = num * inv_s
+            d_pear_dw = (inv_s[:, None] * a_v) - ((num * (inv_s ** 3))[:, None] * gw)
+            grad_w = -np.sum(d_pear_dw, axis=0) * inv_n
+            log_w = np.log(np.maximum(w, 1e-12))
+            kl = float(np.sum(w * (log_w + log_m)))
+            loss = -float(np.sum(pear)) * inv_n + tau_kl * kl
+            grad_w = grad_w + tau_kl * (log_w + log_m + 1.0)
+            grad_th = w * (grad_w - float(np.dot(w, grad_w)))
+            return loss, grad_th
+
+        res = minimize(obj, np.zeros(n_m), jac=True, method="L-BFGS-B")
+        ex = np.exp(res.x - float(np.max(res.x)))
+        return ex / float(np.sum(ex))
 
     v_h, a_h, g_h = _precompute_row_stats(oof_heads, y_va, tg_va, scored_genes)
-    z_1 = np.ones((len(y_va), 1), dtype=np.float64)
     oof_master = np.zeros_like(oof_s2)
     te_master = np.zeros_like(te_heads[0]) if te_heads is not None else None
     te_lines_arr = bundle.test_df["line"].to_numpy() if te_heads is not None else None
-    z_te_1 = np.ones((len(te_lines_arr), 1), dtype=np.float64) if te_lines_arr is not None else None
     blend_weights: dict[str, dict[str, float]] = {}
 
     for ln in SCORED_LINES:
         lm = lines_arr == ln
         for f in range(10):
             tr, va = lm & (fold_ids != f) & v_h, lm & (fold_ids == f)
-            th = _fit_gated_simplex(a_h[tr], g_h[tr], z_1[tr], l2_gate=args.l2_blend)
-            oof_master[va] = _apply_gated_simplex([p[va] for p in oof_heads], z_1[va], th)
-        th_full = _fit_gated_simplex(a_h[lm & v_h], g_h[lm & v_h], z_1[lm & v_h], l2_gate=args.l2_blend)
-        ex = np.exp(th_full[0] - np.max(th_full[0]))
-        w = ex / ex.sum()
-        blend_weights[ln] = {name: round(float(val), 3) for name, val in zip(head_names, w)}
-        if te_master is not None and te_heads is not None and te_lines_arr is not None and z_te_1 is not None:
+            w_f = _fit_kl_simplex(a_h[tr], g_h[tr], tau_kl=args.kl_blend)
+            oof_master[va] = sum(float(wk) * p[va] for wk, p in zip(w_f, oof_heads))
+        w_full = _fit_kl_simplex(a_h[lm & v_h], g_h[lm & v_h], tau_kl=args.kl_blend)
+        blend_weights[ln] = {name: round(float(val), 3) for name, val in zip(head_names, w_full)}
+        if te_master is not None and te_heads is not None and te_lines_arr is not None:
             te_l = te_lines_arr == ln
-            te_master[te_l] = _apply_gated_simplex([p[te_l] for p in te_heads], z_te_1[te_l], th_full)
+            te_master[te_l] = sum(float(wk) * p[te_l] for wk, p in zip(w_full, te_heads))
 
     oof_master = _row_zscore(oof_master)
     if te_master is not None:

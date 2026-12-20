@@ -189,6 +189,16 @@ def _make_aligned_long_df(
     p_moe = np.mean(moe_list, axis=0).astype(np.float32) if moe_list else pl2
     div_list = [tag_map[t] for t in tags if ("iter" in t or "poe" in t or "flow" in t)]
     p_div = np.mean(div_list, axis=0).astype(np.float32) if div_list else p_raw
+    perc_list = [tag_map[t] for t in tags if "perceiver" in t]
+    p_perc = np.mean(perc_list, axis=0).astype(np.float32) if perc_list else ps
+    rf_list = [tag_map[t] for t in tags if "rectified_flow" in t]
+    p_rf = np.mean(rf_list, axis=0).astype(np.float32) if rf_list else p_div
+    gg_list = [tag_map[t] for t in tags if "gene_graph" in t]
+    p_gg = np.mean(gg_list, axis=0).astype(np.float32) if gg_list else ps
+    sm_list = [tag_map[t] for t in tags if "sign_mag" in t]
+    p_sm = np.mean(sm_list, axis=0).astype(np.float32) if sm_list else ps
+    dir_list = [tag_map[t] for t in tags if "dirichlet" in t]
+    p_dir = np.mean(dir_list, axis=0).astype(np.float32) if dir_list else ps
 
     s_cnt = (~np.isnan(src_6)).sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
@@ -214,6 +224,16 @@ def _make_aligned_long_df(
         "p_raw": p_raw.ravel(),
         "p_moe": p_moe.ravel(),
         "p_div": p_div.ravel(),
+        "p_perc": p_perc.ravel(),
+        "p_rf": p_rf.ravel(),
+        "p_gg": p_gg.ravel(),
+        "p_sm": p_sm.ravel(),
+        "p_dir": p_dir.ravel(),
+        "diff_perc_s2": (p_perc - ps).ravel(),
+        "diff_rf_s2": (p_rf - ps).ravel(),
+        "diff_gg_s2": (p_gg - ps).ravel(),
+        "diff_sm_s2": (p_sm - ps).ravel(),
+        "diff_dir_s2": (p_dir - ps).ravel(),
         "std_nn_z": dis["std_nn_z"].ravel(),
         "std_all_z": dis["std_all_z"].ravel(),
         "rng_nn_z": dis["rng_nn_z"].ravel(),
@@ -339,14 +359,16 @@ def _build_mlp_static_tensor(
 
 def _concat_src_for_mlp(feat_static: np.ndarray, src_6: np.ndarray) -> np.ndarray:
     s_cnt = (~np.isnan(src_6)).sum(axis=1)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
         s_mean = np.where(
             s_cnt > 0, np.nansum(src_6, axis=1) / np.maximum(s_cnt, 1), 0.0
         ).astype(np.float32)
+        s_std = np.where(s_cnt >= 2, np.nanstd(src_6, axis=1), 0.0).astype(np.float32)
     s_valid = (s_cnt > 0).astype(np.float32)
     src_fill = np.nan_to_num(src_6, nan=0.0).astype(np.float32).transpose(0, 2, 1)
     return np.concatenate(
-        [feat_static, s_mean[:, :, None], s_valid[:, :, None], src_fill], axis=-1
+        [feat_static, s_mean[:, :, None], s_std[:, :, None], s_valid[:, :, None], src_fill], axis=-1
     )
 
 

@@ -98,7 +98,20 @@ TAG_TO_SUBFILE: dict[str, str] = {
     "step41_gpu_systema_tensor_source_only": "SUB-072_step41_gpu_systema_tensor.csv",
     "step41b_gpu_systema_tensor_v2_source_only": "SUB-073_step41b_gpu_systema_tensor_v2.csv",
     "step42_gpu_rectified_flow_icl_source_only": "SUB-074_step42_gpu_rectified_flow_icl.csv",
+    "step42b_gpu_rectified_flow_v2_source_only": "SUB-082_step42b_gpu_rectified_flow_v2.csv",
+    "step42c_gpu_rectified_flow_icl_v2_source_only": "SUB-085_step42c_gpu_rectified_flow_icl_v2.csv",
+    "step42d_gpu_rectified_flow_icl_v3_source_only": "SUB-099_step42d_gpu_rectified_flow_icl_v3.csv",
     "step43_gpu_perturb_icl_v2_source_only": "SUB-079_step43_gpu_perturb_icl_v2.csv",
+    "step44_gpu_bidir_perceiver_source_only": "SUB-080_step44_gpu_bidir_perceiver.csv",
+    "step45_gpu_bidir_perceiver_v3_source_only": "SUB-086_step45_gpu_bidir_perceiver_v3.csv",
+    "step46_gpu_gene_graph_6546_source_only": "SUB-088_step46_gpu_gene_graph_6546.csv",
+    "step46b_gpu_fast_gene_graph_6546_source_only": "SUB-094_step46b_gpu_fast_gene_graph_6546.csv",
+    "step47_gpu_sign_mag_regime_source_only": "SUB-089_step47_gpu_sign_mag_regime.csv",
+    "step48_gpu_dirichlet_pathway_mixture_source_only": "SUB-092_step48_gpu_dirichlet_pathway_mixture.csv",
+    "step48b_gpu_cosine_dirichlet_v2_source_only": "SUB-093_step48b_gpu_cosine_dirichlet_v2.csv",
+    "step49_gpu_jurkat_specialist_source_only": "SUB-095_step49_gpu_jurkat_specialist.csv",
+    "step50_gpu_gene500_transformer_source_only": "SUB-100_step50_gpu_gene500_transformer.csv",
+    "step26c_gpu_unified_moe5_sqrt500_source_only": "SUB-083_step26c_gpu_unified_moe5_sqrt500.csv",
 }
 
 
