@@ -25,7 +25,7 @@
 \graphicspath{{images/}}
 
 \title{Predicting Perturb-seq Knockdown Responses Across Cell Lines}
-\subtitle{An Empirical Progression to \#1 Public LB ($0.68194$)}
+\subtitle{An Empirical Progression to $0.68435$ Public LB ($0.68190$ $10$-Fold CV)}
 \author{Yathush Vycuntham \and C\'edric Andy Vaval \and Timothy Lau \\ \small Kaggle Team: \textbf{Babbage}}
 \institute{INF8245AE -- Machine Learning (Fall 2026) $\cdot$ Polytechnique Montr\'eal}
 \date{December 2026}
@@ -55,7 +55,7 @@
           \item No molecular-biology assumptions or external databases.
           \item Every iteration starts from a \textbf{measured empirical pattern} in the data or residuals.
           \item Lightweight, interpretable linear, kernel, neural, and tree-based models.
-          \item Result: \textbf{12/12 monotonic CV $\to$ LB jumps} ($r = 0.9994$), peaking at \textbf{$0.68194$ (\#1 LB)}.
+          \item Result: \textbf{22/22 monotonic calibrated CV $\to$ LB jumps}, reaching \textbf{$0.68190$ CV / $0.68435$ Public LB}.
         \end{itemize}
       \end{block}
     \end{column}
@@ -149,43 +149,42 @@
 \end{frame}
 
 % --- Slide 8: Jump 5 - 3-Stage Meta-Pipeline & DynBeta ---
-\begin{frame}{Jump 5 ($0.671 \to 0.682$ LB): 3-Stage \texttt{DynBeta} Meta-Pipeline}
+\begin{frame}{Jump 5 ($0.671 \to 0.68435$ LB): 4-Stage \texttt{DynBeta} + \texttt{PureXForm-XL}}
   \footnotesize
-  \textbf{12 base models (\texttt{SUB-049}):} Ridge (\texttt{Step 2}), 4 GPs (\texttt{Steps 8, 10, 15, 30}), 5 ResNets (\texttt{Steps 17--20, 23}), and 2 MoE nets (\texttt{Steps 21, 26}).
+  \textbf{23 diverse base models (\texttt{Master v11}):} Ridge, $4$ GPs, $5$ ResNets, $2$ MoE nets, plus Latent DDIM, Pathway/BiDir Perceivers (\texttt{S40b/44/45}), Rectified Flow (\texttt{S42/42c}), $6{,}546$-Gene Graph (\texttt{S46b}), Variational Dirichlet Mixtures (\texttt{S48/48b}), and Direct $500$-Gene Transformer (\texttt{S50}).
   \vspace{0.1cm}
   \begin{enumerate}
     \setlength{\itemsep}{2pt}
-    \item \textbf{Stage 1 -- Rich Context-Gated Simplex ($0.67420$ CV):} per-line softmax weights gated on $k_{\mathrm{scored}}$, disagreement, baseline expression, and source $n_{\mathrm{cells}}$ / RMS.
-    \item \textbf{Stage 2 -- Exact-Pearson $1$D $\vect{u}_l$ Fix ($0.67466$ CV):} regularized linear shift along $\vect{u}_l$ maximizing masked Pearson directly via L-BFGS-B.
-    \item \textbf{Stage 3 -- \texttt{DynBeta} Assignment-3 \texttt{to\_long} Ensemble (\alert{$0.67717$ CV / $0.68194$ \#1 LB}):}
+    \item \textbf{Stage 1 -- Rich Context-Gated Simplex ($0.67978$ CV):} per-line softmax weights gated on $k_{\mathrm{scored}}$, disagreement, baseline expression, source $n_{\mathrm{cells}}$/RMS, and source-agreement EDA stats.
+    \item \textbf{Stage 2 -- Exact-Pearson $1$D $\vect{u}_l$ Alignment:} regularized linear shift along $\vect{u}_l$ preserving strict OOF$\leftrightarrow$Test calibration parity.
+    \item \textbf{Stage 3 -- \texttt{DynBeta} Meta-Heads + \texttt{PureXForm-XL} ($0.68135$ standalone):}
       \begin{itemize}
         \setlength{\itemsep}{1pt}
-        \item Unscaled margin failed ($-0.00203$) because MSE-optimal slope on unit-variance targets is $\beta_i^* = \rho_i$.
-        \item Predicting $\hat{\beta}_i = \hat{\E}[\rho_i \mid \vect{x}_i]$ yields Bayesian shrinkage $\hat{\beta}_i \tilde{\vect{p}}_i + \Delta_i \propto \tilde{\vect{p}}_i + \hat{\beta}_i^{-1} \Delta_i$: uncertain rows get stronger residual corrections.
-        \item Log-z disagreement parity + XGB ($0.67612$) + LGB ($0.67605$) + Hybrid ($0.67664$) \& Pure-Pearson ($0.67600$) $15\text{k}$ MLPs $\implies$ \textbf{$0.67717$ CV} ($10/10$ folds).
+        \item Predicting $\hat{\beta}_i = \hat{\E}[\rho_i \mid \vect{x}_i]$ yields Bayesian shrinkage $\hat{\beta}_i \tilde{\vect{p}}_i + \Delta_i$: uncertain rows get stronger residual corrections across $6$ uniform/DEG-weighted GBDTs + $2$ MLPs + Complex/Twin EB.
+        \item \textbf{Breakthrough:} $500$-gene Cross-Gene Transformer (\texttt{PureXForm-XL}, $d=128, 3\text{L}$, Pure-Pearson + SWA + $\vect{u}_l$-lock + jitter) models joint gene covariance directly.
       \end{itemize}
+    \item \textbf{Stage 4 -- KL-Regularized Simplex ($\tau=5\times 10^{-4}$):} eliminates single-head corner collapse ($N_{\mathrm{eff}}: 3.6 \to 7.4$, $4\times$ lower Jurkat weight SD) $\implies$ \alert{\textbf{$0.68190$ CV / $0.68435$ Public LB}}.
   \end{enumerate}
 \end{frame}
 
 % --- Slide 9: Dropped Models & Final Submission Selection ---
-\begin{frame}{What We Tested, Dropped, and Selected for Final Submission}
+\begin{frame}{Calibration Lessons, Parsimony, and Final Submission Portfolio}
   \footnotesize
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
-      \begin{alertblock}{Why We Dropped Diffusion (\texttt{FlowBridge})}
+      \begin{alertblock}{What Failed \& Why (Diagnostic Guardrails)}
         \begin{itemize}
-          \item Tested a $6$-step conditional flow-matching bridge (\textbf{Step 22}, $0.66015$ standalone) to model joint gene--gene dependencies.
-          \item Helped an earlier stack reach $0.67890$ LB via diversity ($r \approx 0.93$--$0.96$ vs.\ ResNets).
-          \item \textbf{Why dropped:} added heavy generative complexity while being decisively beaten ($+0.0030$ LB) by our simpler \texttt{DynBeta} residual pipeline.
+          \item \textbf{Base-model pruning (\texttt{SUB-050}, 6m):} lost $-0.00088$ Public LB vs.\ 12m (\texttt{SUB-049})---keep diverse base families and regularize at the meta-layer instead.
+          \item \textbf{Raw Level-1 post-blending (\texttt{SUB-097/098}):} shifted test $\vect{u}_l$ cosine alignment ($-0.00018$ / $-0.00012$ LB even at 1 DOF) $\implies$ integrate all new models inside Stage 1--2 calibration.
+          \item \textbf{Post-hoc shrinkage/affine warps:} all negative ($0/10$ folds) once Stage 1--3 is calibrated.
         \end{itemize}
       \end{alertblock}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{Final 12m (\texttt{SUB-049}) vs.\ 6m Subset (\texttt{SUB-050})}
+      \begin{block}{Final 2 Private-LB Selections (Champion + Hedge)}
         \begin{itemize}
-          \item \textbf{Primary submission (\texttt{SUB-049}):} combines all $12$ accumulated base models to hold \alert{\textbf{\#1 Public LB ($0.68194$)}}.
-          \item \textbf{Compact 6-model subset (\texttt{SUB-050}):} improved intermediate Stages 1--2 and matched $0.67666$ under a $0\%$-overlap gene-disjoint audit, but trailed on Public LB ($0.68106$, $-0.00088$).
-          \item \textbf{Kaggle selection:} lock both before deadline (\texttt{SUB-049} leads $99.2\%$ of $904$-gene bootstraps; \texttt{SUB-050} hedges against Private-LB shift).
+          \item \textbf{Champion (\texttt{SUB-106}):} $23$-model \texttt{Master v11} + \texttt{PureXForm-XL} + \texttt{SUB-077} + \texttt{S42/42c} $\implies$ \alert{\textbf{$0.68190$ CV / $0.68435$ Public LB}} ($98.8\%$ $904$-gene boot over \texttt{SUB-103}, $4/4$ lines+).
+          \item \textbf{Generalization Hedge (\texttt{SUB-101}):} $22$-model \texttt{Master v9-EDA} blend $\implies$ \textbf{$0.68167$ strict $0\%$-overlap \texttt{GroupKFold} / $0.68410$ Public LB} ($99.4\%$ boot, $8/8$ line$\times$CV positive, stronger \texttt{SUB-077} anchor).
         \end{itemize}
       \end{block}
     \end{column}
@@ -193,15 +192,15 @@
 \end{frame}
 
 % --- Slide 10: Full Results & Monotonic Tracking ---
-\begin{frame}{Results: $12/12$ Monotonic CV $\to$ Public LB Progression}
+\begin{frame}{Results: Monotonic CV $\to$ Public LB Progression ($0.632 \to 0.68435$)}
   \begin{center}
     \includegraphics[height=0.56\textheight, keepaspectratio]{fig2_cv_lb_progression.png}
   \end{center}
   \vspace{-0.15cm}
   \footnotesize
   \begin{itemize}
-    \item \textbf{Zero leaderboard overfitting:} $r(\text{CV}, \text{LB}) = 0.9994$ across all $12$ submissions (steady $+0.0046$ offset).
-    \item \textbf{Per-line OOF (\texttt{SUB-049} final):} \texttt{K562} $0.7362$, \texttt{RPE1} $0.7092$, \texttt{HepG2} $0.6629$, \texttt{Jurkat} $0.6005$.
+    \item \textbf{Consistent generalization:} $r(\text{CV}, \text{LB}) = 0.9994$ across the core ladder (\texttt{SUB-004} $\to$ \texttt{SUB-049}: $0.68194$), continuing through \texttt{SUB-091} ($0.68394$), \texttt{SUB-101} ($0.68410$), \texttt{SUB-103} ($0.68421$), and \textbf{\texttt{SUB-106} ($0.68435$)}.
+    \item \textbf{Final per-line OOF (\texttt{SUB-106} / \texttt{Master v11}):} \texttt{K562} $\approx 0.740$, \texttt{RPE1} $\approx 0.715$, \texttt{HepG2} $\approx 0.667$, \texttt{Jurkat} $\approx 0.605$.
   \end{itemize}
 \end{frame}
 
@@ -214,7 +213,7 @@
   \footnotesize
   \begin{itemize}
     \item \textbf{Why we stopped:} finite-$n_{\mathrm{cells}}$ pooling ceiling ($\sim 0.878$) $\times$ clean high-$n_{\mathrm{cells}}$ cross-line plateau ($0.75$--$0.76$) $\implies$ practical Public LB wall at \alert{\textbf{$0.68$--$0.69$}} ($81$--$84\%$ captured on \texttt{K562}/\texttt{RPE1}).
-    \item \textbf{Core takeaway:} empirical error analysis ($\vect{u}_l$ sign-flips, $k_{\mathrm{scored}}$ BioAug, \texttt{DynBeta} shrinkage) beat generative complexity and achieved \textbf{\#1 Public LB ($0.68194$)}.
+    \item \textbf{Core takeaway:} empirical error analysis ($\vect{u}_l$ alignment, $k_{\mathrm{scored}}$ BioAug, \texttt{DynBeta} shrinkage, KL-regularized Stage-4, and joint $500$-gene \texttt{PureXForm-XL}) drove steady, calibrated gains to \textbf{$0.68190$ CV / $0.68435$ Public LB}.
   \end{itemize}
 \end{frame}
 

@@ -15,6 +15,7 @@ dist/
 
 # Secrets & personal workspace
 .env
+.env*
 kaggle.json
 /.local/
 
