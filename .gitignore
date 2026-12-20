@@ -56,3 +56,4 @@ kaggle.json
 # OS / Editor
 .DS_Store
 Thumbs.db
+catboost_info/
