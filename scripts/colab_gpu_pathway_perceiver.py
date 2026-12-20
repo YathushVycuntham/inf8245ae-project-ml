@@ -1,6 +1,6 @@
 """Colab / Kaggle GPU Trainer — Step 40: PathwayPerceiverTransformer (64-Latent Perceiver IO).
 
-Architecturally orthogonal to BOTH feedforward MLPs/FlowBridge AND row-wise Step 39 PerturbICL:
+Architecturally orthogonal to BOTH feedforward MLPs/FlowBridge AND row-wise Step 39 RetrievalICL:
   - Encodes ALL 6,546 source genes without compression loss via:
       * 6 source cell-line tokens (96-d SVD + WLS reliability + u_lm + baseline_src(g))
       * 16 co-expression module patch tokens partitioning all 6,546 genes strictly inside fold

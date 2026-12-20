@@ -3,7 +3,7 @@
 True Generative + Variational Bayesian Dirichlet Architecture (maximally orthogonal to Steps 2-47):
   1. **Fold-Strict Multi-Scale Variational Dirichlet-Process Mixture (DPMM)**:
      - Fits 2-scale stick-breaking Variational Dirichlet-Process Gaussian Mixtures (`K=24` coarse
-       biological programs & `K=64` fine protein complexes) strictly on fold-training SYSTEMA-whitened
+       biological programs & `K=64` fine protein complexes) strictly on fold-training subspace-whitened
        signatures (`x_orth_tr` SVD-48).
      - Computes multi-source Bayes posterior responsibilities `q24(k|x_src)`, `q64(k|x_src)`,
        Dirichlet posterior entropy, inter-source Jensen-Shannon divergence, and leave-self-out
@@ -320,7 +320,7 @@ def fit_and_infer_dpmm_and_dir_ridge(
     n_sc = len(scored_genes)
     sg2i = {g: i for i, g in enumerate(scored_genes)}
 
-    # 1. Fit 48-dim SVD strictly on fold-training SYSTEMA-whitened responses
+    # 1. Fit 48-dim SVD strictly on fold-training subspace-whitened responses
     mu_o = x_orth_tr.mean(axis=0, keepdims=True).astype(np.float64)
     _, _, vt_o = randomized_svd(x_orth_tr.astype(np.float64) - mu_o, n_components=48, random_state=42)
     z_tr_all = (x_orth_tr.astype(np.float64) - mu_o) @ vt_o.T

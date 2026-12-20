@@ -2,17 +2,17 @@
 
 Fuses our two highest-lift orthogonal engines from 10-fold Stage-1 screening:
   - Generative Pathway Latent Transport (Step 34 LatentDDIM: +0.00018 Stage 1!)
-  - Same-Target-Line Complex-Sibling & Functional Twin Retrieval (Step 39 PerturbICL: +0.00015 Stage 1!)
+  - Same-Target-Line Complex-Sibling & Functional Twin Retrieval (Step 39 RetrievalICL: +0.00015 Stage 1!)
 
 Architecture & Objective (strictly distinct from Brownian FlowBridge & Cosine DDIM):
   1. **192-d Pathway Latent Space** (in-fold SVD on soft-row-normalized training targets).
   2. **Optimal-Transport Rectified Flow (OT-CFM)** with logit-normal time sampling:
          x_t = (1 - t) * x_0 + t * x_1,   x_0 ~ N(0, I),   v*(x_t, t | c) = x_1 - x_0
      modeled by a **4-block AdaLN-Zero DiT-style Velocity Network** conditioned on:
-       - 6-Line Multi-Head Cross-Line Attention (96-d SVD + WLS + baseline + 8-axis SYSTEMA)
+       - 6-Line Multi-Head Cross-Line Attention (96-d SVD + WLS + baseline + 8-axis orthogonal subspace)
        - Exact-LOO Pairwise Ridge latent
        - Exact-LOO Target-Line **3-level Protein-Complex Sibling Consensus**
-       - Exact-LOO Target-Line **SYSTEMA-Whitened Cross-Line Functional Twin Consensus**
+       - Exact-LOO Target-Line **Subspace-Whitened Cross-Line Functional Twin Consensus**
   3. **Zero-Bottleneck 500-Gene Residual Decoder** trained jointly alongside the Flow head:
        - Decodes the predicted endpoint ``x1_hat = x_t + (1 - t) * v_hat`` into 500 genes
          and fuses with exact-LOO Pairwise Ridge skip + Complex-Sibling skip + Functional
@@ -290,7 +290,7 @@ def build_complex_and_whitened_twins(
     top_k: int = 12,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute leak-free target-line (1) 3-level Protein-Complex Sibling consensus and
-    (2) SYSTEMA-Whitened Cross-Line Functional Twin consensus, strictly excluding query gene g.
+    (2) Subspace-Whitened Cross-Line Functional Twin consensus, strictly excluding query gene g.
     """
     n_sc = y500_bank_z.shape[1]
     bank_by_line = {}
@@ -335,7 +335,7 @@ def build_complex_and_whitened_twins(
         b_rows, b_g, b_kf, b_kr, b_kc, b_w, b_ob = bank_by_line[t_ln]
         not_self = np.array([bg_s != g_str for bg_s in b_g], dtype=bool)
 
-        # Query's SYSTEMA-whitened cross-line vector across OTHER lines
+        # Query's subspace-whitened cross-line vector across OTHER lines
         q_orth = np.zeros(x_orth_src.shape[1], dtype=np.float64)
         ws = 0.0
         for s_ln, (sr, s_nc) in by_gene_src.get(g_str, {}).items():
@@ -375,7 +375,7 @@ def build_complex_and_whitened_twins(
                 ret_stats[i, 1] = math.log1p(float(len(idx_s))) / 4.0
                 ret_stats[i, 2] = float(np.sum(wt * np.maximum(osims[idx_s], 0.0)))
 
-        # 2. SYSTEMA-Whitened Cross-Line Functional Twin consensus (works on ALL genes, incl. orphans!)
+        # 2. Subspace-Whitened Cross-Line Functional Twin consensus (works on ALL genes, incl. orphans!)
         if q_u is not None:
             k_eff = min(top_k, len(osims))
             ti = np.argpartition(-osims, k_eff - 1)[:k_eff]
@@ -766,7 +766,7 @@ def main() -> None:
         tg_emb = np.hstack([v_gene, b_z, np.ones((len(gene_cols), 1), dtype=np.float64)]).astype(np.float32)
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True)
 
-        # SYSTEMA rank-8 whitened 6,546-gene representations for clean functional twin retrieval
+        # rank-8 orthogonal whitened 6,546-gene representations for clean functional twin retrieval
         b6546 = np.zeros((len(ALL_LINES), 8, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):
             rows = line_rows_tr[ln]

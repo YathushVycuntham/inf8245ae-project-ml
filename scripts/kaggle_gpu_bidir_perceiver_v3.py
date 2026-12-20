@@ -1,4 +1,4 @@
-"""Modal / Kaggle / Colab GPU Trainer — Step 44: Bi-Directional Latent<->Gene PathwayPerceiver (Rank-8 SYSTEMA).
+"""Modal / Kaggle / Colab GPU Trainer — Step 44: Bi-Directional Latent<->Gene PathwayPerceiver (Rank-8 Orthogonal Subspace).
 
 Directly builds on our massive Step 40b breakthrough (+0.00385 Stage-1, +0.00181 GKF_0pct,
 +0.00053 Public LB -> 0.68328!) with four principled architectural upgrades:
@@ -11,7 +11,7 @@ Directly builds on our massive Step 40b breakthrough (+0.00385 Stage-1, +0.00181
          hubs!) -> 2 Self-Attn -> **Genes(500) <- Latents(96)** (coordinated 500-gene readout!)
      Captures full gene-to-gene co-expression coordination across all 500 scored genes at
      O(500 x 96) cost instead of O(500^2)!
-  3. **Rank-8 sqrt(500)-Scaled SYSTEMA Systemic Residual Head**: upgrades Step 40b's 1D
+  3. **Rank-8 sqrt(500)-Scaled Orthogonal Subspace Residual Head**: upgrades Step 40b's 1D
      ``u_lm`` head (which alone fixed RPE1 p53-WT sign inversions!) to an orthonormal rank-8
      line-specific systemic basis ``U_l`` (PC0 = u_lm, PC1..7 = top orthogonal line stress
      axes), conditioned on source-line 8-axis systemic coordinates and zero-initialized.
@@ -473,7 +473,7 @@ class SelfAttentionBlock(nn.Module):
 
 
 class BiDirPathwayPerceiver(nn.Module):
-    """Bi-Directional Latent<->Gene Message-Passing Perceiver IO + Rank-8 SYSTEMA Residual."""
+    """Bi-Directional Latent<->Gene Message-Passing Perceiver IO + Rank-8 Orthogonal Subspace Residual."""
 
     def __init__(
         self,
@@ -822,7 +822,7 @@ def main() -> None:
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True).astype(np.float64)
         raw_std_tr = np.maximum(np.std(x_src_norm_tr - x_mean_tr, axis=0, keepdims=True), 1e-6).astype(np.float32)
 
-        # Build Rank-8 SYSTEMA bases in BOTH 500-gene scored space and 6,546-gene space
+        # Build Rank-8 Orthogonal Subspace bases in BOTH 500-gene scored space and 6,546-gene space
         sys_b500 = np.zeros((len(ALL_LINES), k_sys, n_sc), dtype=np.float32)
         sys_b6546 = np.zeros((len(ALL_LINES), k_sys, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):

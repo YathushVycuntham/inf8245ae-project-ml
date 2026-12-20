@@ -8,7 +8,7 @@ Built directly from Cédric's EDA (§2 kurtosis 14.1-21.9, §3 neg/near-zero/pos
      - Non-Negative Tail-Robust Magnitude Regressor (`m_hat = softplus(...)`) supervised with Masked Huber (`delta=0.8`).
      - Calibrated Residual Fusion: `g_ridge * y_ridge + g_cpx * y_cpx + g_tw * y_tw + g_fac * (d_hat * m_hat) + delta_res + c_ulm * u_lm * sqrt(500)`.
   2. **2-Hop Same-Line Perturbation-Graph Attention (K=16)**:
-     - Retrieves top-16 SYSTEMA-whitened same-target-line training neighbors (strictly leak-free, excluding self)
+     - Retrieves top-16 subspace-whitened same-target-line training neighbors (strictly leak-free, excluding self)
        and runs 2-layer Cross-Attention over `(neighbor 500-gene profile, similarity, n_cells weight, complex match)`
        conditioned on Cédric's 5 EDA source-agreement & polarity features!
   3. **Pure float32 + SWA + Jackknife TTA + `by_gene_full` Test Lookup**.

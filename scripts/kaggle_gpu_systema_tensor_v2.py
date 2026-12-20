@@ -1,17 +1,17 @@
-"""Modal / Kaggle / Colab GPU Trainer — Step 41b: SYSTEMA-Tensor v2 (Residual 8-Axis Systemic + SYSTEMA-Whitened Kernel Twins).
+"""Modal / Kaggle / Colab GPU Trainer — Step 41b: orthogonal-subspace-Tensor v2 (Residual 8-Axis Systemic + Subspace-Whitened Kernel Twins).
 
 Upgrades Step 41 with three decisive fixes:
-  1. **Residual 8-Axis SYSTEMA Correction (Zero-Init)** instead of hard orthogonal
+  1. **Residual 8-Axis Orthogonal Subspace Correction (Zero-Init)** instead of hard orthogonal
      projection: preserves 100% of the calibrated exact-LOO Pairwise Ridge + 3-Way
      Bilinear Tensor + Functional Twin backbone variance, while adding an explicit
      learned 8-axis systemic residual ``U_l^T @ delta_c_sys`` (fixing RPE1 p53-WT /
      K562 erythroid sign inversions without stripping dominant variance).
-  2. **SYSTEMA-Whitened Cross-Line Functional Twin Kernel**: retrieves Top-16 target-line
+  2. **Subspace-Whitened Cross-Line Functional Twin Kernel**: retrieves Top-16 target-line
      functional twins using cross-line 6,546-gene cosine similarity computed *after*
-     projecting out each source line's rank-8 SYSTEMA systemic PCs — removing false
+     projecting out each source line's rank-8 orthogonal-subspace systemic PCs — removing false
      viability/stress matches so unrelated lethal knockdowns don't pollute pathway twins!
-  3. **Balanced SYSTEMA Dual-Space Loss**: primary competition masked Pearson + MSE
-     plus gentle ``0.12 * SYSTEMA-residualized Pearson`` (orthogonal to U_l) + 256-d aux.
+  3. **Balanced Dual-Space Orthogonal Loss**: primary competition masked Pearson + MSE
+     plus gentle ``0.12 * orthogonal-subspace-residualized Pearson`` (orthogonal to U_l) + 256-d aux.
 
 Strictly uses ONLY the 6 official competition files, exact ``cross_line_10fold`` parity,
 ``by_gene_full`` test lookup, SWA + Jackknife TTA + fp16 + per-fold checkpointing
@@ -256,7 +256,7 @@ def build_systema_bases_6546_and_500(
     k_sys: int = 8,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Build rank-8 orthonormal SYSTEMA bases in BOTH 500-gene scored space and 6,546-gene space."""
+    """Build rank-8 orthonormal orthogonal-subspace bases in BOTH 500-gene scored space and 6,546-gene space."""
     n_sc = len(scored_col_idx)
     n_all = x_src_norm_tr.shape[1]
     b500 = np.zeros((len(ALL_LINES), k_sys, n_sc), dtype=np.float32)
@@ -285,7 +285,7 @@ def build_systema_bases_6546_and_500(
         for j, b in enumerate(b_list[:k_sys]):
             b500[li, j] = b.astype(np.float32)
 
-        # 6,546-gene systemic basis (for SYSTEMA-whitened functional twin kernel!)
+        # 6,546-gene systemic basis (for subspace-whitened functional twin kernel!)
         u0_6 = u_lm_6546[ln].astype(np.float64)
         u0_6 = u0_6 - float(u0_6.mean())
         u0_6 = u0_6 / max(float(np.linalg.norm(u0_6)), 1e-8)
@@ -422,7 +422,7 @@ def infer_tensor_and_dual_twins(
     top_k_twins: int = 16,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute exact-LOO 3-way tensor latent ``z_q``, tensor pred ``y_tensor``,
-    latent-space twin ``y_twin``, AND SYSTEMA-whitened cross-line kernel twin ``y_ortho_twin``!
+    latent-space twin ``y_twin``, AND subspace-whitened cross-line kernel twin ``y_ortho_twin``!
     """
     a2i = {ln: i for i, ln in enumerate(ALL_LINES)}
     mu_l, y500_mu_l = tensor_model["mu_l"], tensor_model["y500_mu_l"]
@@ -456,7 +456,7 @@ def infer_tensor_and_dual_twins(
             z_cache[key] = res
         return res
 
-    # Precompute bank latents & SYSTEMA-whitened cross-line embeddings per target line
+    # Precompute bank latents & subspace-whitened cross-line embeddings per target line
     bank_by_line = {}
     for ln in ALL_LINES:
         rows = np.where(meta_bank["line"].to_numpy() == ln)[0]
@@ -475,7 +475,7 @@ def infer_tensor_and_dual_twins(
             if np.linalg.norm(zv) < 1e-8:
                 zv = _infer_z(g_str, None, by_gene_bank, c_bank, True)
             z_b[idx_l] = zv
-            # Average SYSTEMA-whitened vectors across OTHER lines for this bank gene
+            # Average subspace-whitened vectors across OTHER lines for this bank gene
             recs = by_gene_bank.get(g_str, {})
             acc = np.zeros(x_orth_bank.shape[1], dtype=np.float64)
             ws = 0.0
@@ -510,7 +510,7 @@ def infer_tensor_and_dual_twins(
         pc = pred5 - float(np.mean(pred5))
         y_tensor[i] = (pc / max(float(np.std(pc)), 1e-8)).astype(np.float32)
 
-        # Query's SYSTEMA-whitened cross-line vector across OTHER lines
+        # Query's subspace-whitened cross-line vector across OTHER lines
         q_orth = np.zeros(x_orth_src.shape[1], dtype=np.float64)
         ws = 0.0
         for s_ln, (sr, s_nc) in by_gene_src.get(g_str, {}).items():
@@ -549,7 +549,7 @@ def infer_tensor_and_dual_twins(
                 twin_stats[i, 1] = float(np.mean(vs[: min(5, len(vs))]))
                 twin_stats[i, 2] = (1.0 / max(float(np.sum(wt * wt)), 1e-6)) / float(top_k_twins)
 
-        # 2. SYSTEMA-Whitened Cross-Line Functional Kernel Twin!
+        # 2. Subspace-Whitened Cross-Line Functional Kernel Twin!
         if q_orth_u is not None:
             osims = (b_ob @ q_orth_u).astype(np.float64)
             osims[self_mask] = -2.0
@@ -595,7 +595,7 @@ class PreLNBlock(nn.Module):
 
 
 class SystemaTensorV2(nn.Module):
-    """Residual 8-Axis SYSTEMA + 3-Way Bilinear Tensor + SYSTEMA-Whitened Kernel Twin Network."""
+    """Residual 8-Axis Orthogonal Subspace + 3-Way Bilinear Tensor + Subspace-Whitened Kernel Twin Network."""
 
     def __init__(
         self,
@@ -637,7 +637,7 @@ class SystemaTensorV2(nn.Module):
             nn.SiLU(),
         )
 
-        # Zero-initialized 8-Axis SYSTEMA Residual Correction Head!
+        # Zero-initialized 8-Axis Orthogonal Subspace Residual Correction Head!
         self.sys_delta_head = nn.Sequential(
             nn.Linear(384 + cond_dim + 6 * k_sys, 128),
             nn.SiLU(),
@@ -713,7 +713,7 @@ class SystemaTensorV2(nn.Module):
             + g[:, 5:6] * self.spec_head(h_fuse)
         )
 
-        # Residual 8-Axis SYSTEMA systemic adjustment (scaled by sqrt(500) to match unit-std gene space!)
+        # Residual 8-Axis Orthogonal Subspace systemic adjustment (scaled by sqrt(500) to match unit-std gene space!)
         src_sys_flat = (src_sys_c * src_mask.unsqueeze(-1)).reshape(bsz, -1)
         delta_c = self.sys_delta_head(torch.cat([h_fuse, base_cond, src_sys_flat], dim=-1))
         y_sys_delta = torch.bmm(delta_c.unsqueeze(1), u_sys_tgt).squeeze(1) * math.sqrt(500.0) * 0.25
@@ -753,7 +753,7 @@ def systema_v2_loss(
     loss_glob = (weights * (1.0 - r_glob)).sum() / weights.sum().clamp(min=1e-6)
     loss_mse = (weights * (((pn - y_norm) ** 2) * y_mask).sum(dim=1) / cnt.squeeze(1)).sum() / weights.sum().clamp(min=1e-6)
 
-    # Gentle SYSTEMA orthogonal perturbation-specific Pearson
+    # Gentle orthogonal-subspace orthogonal perturbation-specific Pearson
     proj_c = torch.bmm(u_sys_tgt, pn.unsqueeze(-1)).squeeze(-1)
     p_sp = pn - torch.bmm(proj_c.unsqueeze(1), u_sys_tgt).squeeze(1)
     psm = (p_sp * y_mask).sum(dim=1, keepdim=True) / cnt
@@ -770,7 +770,7 @@ def main() -> None:
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
-    print(f"=== Step 41b: SYSTEMA-Tensor v2 (Residual 8-Axis + Whitened Kernel Twins) | device={device} ===", flush=True)
+    print(f"=== Step 41b: orthogonal-subspace-Tensor v2 (Residual 8-Axis + Whitened Kernel Twins) | device={device} ===", flush=True)
 
     data_dir = find_data_dir()
     train_df = pd.read_parquet(data_dir / "train.parquet")
@@ -908,12 +908,12 @@ def main() -> None:
         tg_emb = np.hstack([v_gene, b_z, np.ones((len(gene_cols), 1), dtype=np.float64)]).astype(np.float32)
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True)
 
-        # Rank-8 SYSTEMA bases in BOTH 500-gene and 6,546-gene spaces
+        # Rank-8 Orthogonal Subspace bases in BOTH 500-gene and 6,546-gene spaces
         sys_b500, sys_b6546 = build_systema_bases_6546_and_500(
             x_tr, x_src_norm_tr, meta_tr, scored_col_idx, u_lm_500, u_lm_6546, k_sys=k_sys, seed=100 + fold_id
         )
 
-        # Compute SYSTEMA-whitened 6,546-gene representations (projected orthogonal to each line's 8 systemic PCs!)
+        # Compute subspace-whitened 6,546-gene representations (projected orthogonal to each line's 8 systemic PCs!)
         def _whiten_6546(x_mat: np.ndarray, mdf: pd.DataFrame) -> np.ndarray:
             out = np.zeros_like(x_mat, dtype=np.float32)
             for li, ln in enumerate(ALL_LINES):
@@ -930,7 +930,7 @@ def main() -> None:
         x_orth_tr = _whiten_6546(x_src_norm_tr, meta_tr)
         x_orth_full = _whiten_6546(x_src_norm_full, meta_df)
 
-        # Fit 3-Way Masked Bilinear Tensor + Dual Functional Twins (Latent Twin + SYSTEMA-Whitened Twin!)
+        # Fit 3-Way Masked Bilinear Tensor + Dual Functional Twins (Latent Twin + Subspace-Whitened Twin!)
         c_obs_tr = (x_src_norm_tr - x_mean_tr) @ vt_ten.T
         c_obs_full = (x_src_norm_full - x_mean_tr) @ vt_ten.T
         tensor_model = fit_3way_bilinear_tensor(
@@ -1219,7 +1219,7 @@ def main() -> None:
         oof_list.append(va_ens)
         var_list.append(var_va)
         print(
-            f"Fold {fold_id:02d} ({time.time() - tf:5.1f}s): whitenedTwin={sc_otw:.5f} | full={sc_f:.5f} | {n_seeds}-seed SYSTEMA-v2+TTA={sc_t:.5f}",
+            f"Fold {fold_id:02d} ({time.time() - tf:5.1f}s): whitenedTwin={sc_otw:.5f} | full={sc_f:.5f} | {n_seeds}-seed orthogonal-subspace-v2+TTA={sc_t:.5f}",
             flush=True,
         )
 
@@ -1240,8 +1240,8 @@ def main() -> None:
     sc_all, pe_all = score_pearson(y_oof_true, oof_all, meta_oof["target_gene"].tolist(), scored_genes)
     per_line = {ln: round(float(np.mean(pe_all[meta_oof["line"].to_numpy() == ln])), 5) for ln in SCORED_LINES}
 
-    print(f"\n=== Step 41b SYSTEMA-Tensor v2 Complete ({time.time() - t0:.1f}s) ===", flush=True)
-    print(f"OOF Mean Pearson ({n_splits * n_seeds} SYSTEMA-v2 nets + TTA): {sc_all:.5f} | {per_line}", flush=True)
+    print(f"\n=== Step 41b orthogonal-subspace-Tensor v2 Complete ({time.time() - t0:.1f}s) ===", flush=True)
+    print(f"OOF Mean Pearson ({n_splits * n_seeds} orthogonal-subspace-v2 nets + TTA): {sc_all:.5f} | {per_line}", flush=True)
 
     np.savez_compressed(
         out_dir / "step41b_gpu_systema_tensor_v2_source_only_cross_line_10fold.npz",

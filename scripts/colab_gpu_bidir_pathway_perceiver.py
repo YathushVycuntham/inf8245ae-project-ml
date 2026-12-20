@@ -1,4 +1,4 @@
-"""Modal / Kaggle / Colab GPU Trainer — Step 44: Bi-Directional Latent<->Gene PathwayPerceiver (Rank-8 SYSTEMA).
+"""Modal / Kaggle / Colab GPU Trainer — Step 44: Bi-Directional Latent<->Gene PathwayPerceiver (Rank-8 Orthogonal Subspace).
 
 Directly builds on our massive Step 40b breakthrough (+0.00385 Stage-1, +0.00181 GKF_0pct,
 +0.00053 Public LB -> 0.68328!) with four principled architectural upgrades:
@@ -11,7 +11,7 @@ Directly builds on our massive Step 40b breakthrough (+0.00385 Stage-1, +0.00181
          hubs!) -> 2 Self-Attn -> **Genes(500) <- Latents(96)** (coordinated 500-gene readout!)
      Captures full gene-to-gene co-expression coordination across all 500 scored genes at
      O(500 x 96) cost instead of O(500^2)!
-  3. **Rank-8 sqrt(500)-Scaled SYSTEMA Systemic Residual Head**: upgrades Step 40b's 1D
+  3. **Rank-8 sqrt(500)-Scaled Orthogonal Subspace Residual Head**: upgrades Step 40b's 1D
      ``u_lm`` head (which alone fixed RPE1 p53-WT sign inversions!) to an orthonormal rank-8
      line-specific systemic basis ``U_l`` (PC0 = u_lm, PC1..7 = top orthogonal line stress
      axes), conditioned on source-line 8-axis systemic coordinates and zero-initialized.
@@ -473,7 +473,7 @@ class SelfAttentionBlock(nn.Module):
 
 
 class BiDirPathwayPerceiver(nn.Module):
-    """Bi-Directional Latent<->Gene Message-Passing Perceiver IO + Rank-8 SYSTEMA Residual."""
+    """Bi-Directional Latent<->Gene Message-Passing Perceiver IO + Rank-8 Orthogonal Subspace Residual."""
 
     def __init__(
         self,
@@ -539,7 +539,7 @@ class BiDirPathwayPerceiver(nn.Module):
         nn.init.zeros_(self.gene_head[-1].weight)
         nn.init.zeros_(self.gene_head[-1].bias)
 
-        # Rank-8 sqrt(500)-scaled SYSTEMA Systemic Residual Head (generalizing Step 40b's 1D u_lm win!)
+        # Rank-8 sqrt(500)-scaled orthogonal-subspace Systemic Residual Head (generalizing Step 40b's 1D u_lm win!)
         self.sys8_head = nn.Sequential(
             nn.Linear(d_model + cond_dim + 6 * k_sys, 128),
             nn.GELU(),
@@ -628,7 +628,7 @@ class BiDirPathwayPerceiver(nn.Module):
         delta_500 = self.gene_head(g_h).squeeze(-1)
         lat_pool = lat.mean(dim=1)
 
-        # Rank-8 sqrt(500)-scaled SYSTEMA systemic residual shift!
+        # Rank-8 sqrt(500)-scaled orthogonal-subspace systemic residual shift!
         src_sys_flat = (src_sys_c * src_mask.unsqueeze(-1)).reshape(b, -1)
         c_sys8 = 0.25 * torch.tanh(self.sys8_head(torch.cat([lat_pool, base_cond, src_sys_flat], dim=-1))) * math.sqrt(500.0)
         y_sys8 = torch.bmm(c_sys8.unsqueeze(1), u_sys8).squeeze(1)
@@ -670,7 +670,7 @@ def main() -> None:
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
-    print(f"=== Step 44: BiDirPathwayPerceiver (Bi-Directional Latent<->Gene + Rank-8 SYSTEMA) | device={device} ===", flush=True)
+    print(f"=== Step 44: BiDirPathwayPerceiver (Bi-Directional Latent<->Gene + Rank-8 Orthogonal Subspace) | device={device} ===", flush=True)
 
     data_dir = find_data_dir()
     train_df = pd.read_parquet(data_dir / "train.parquet")
@@ -822,7 +822,7 @@ def main() -> None:
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True).astype(np.float64)
         raw_std_tr = np.maximum(np.std(x_src_norm_tr - x_mean_tr, axis=0, keepdims=True), 1e-6).astype(np.float32)
 
-        # Build Rank-8 SYSTEMA bases in BOTH 500-gene scored space and 6,546-gene space
+        # Build Rank-8 Orthogonal Subspace bases in BOTH 500-gene scored space and 6,546-gene space
         sys_b500 = np.zeros((len(ALL_LINES), k_sys, n_sc), dtype=np.float32)
         sys_b6546 = np.zeros((len(ALL_LINES), k_sys, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):

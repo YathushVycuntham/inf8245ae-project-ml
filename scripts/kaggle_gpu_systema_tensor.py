@@ -1,8 +1,8 @@
-"""Kaggle / Colab GPU Trainer — Step 41: SYSTEMA-Disentangled 3-Way Bilinear Tensor Network.
+"""Kaggle / Colab GPU Trainer — Step 41: Subspace-Disentangled 3-Way Bilinear Tensor Network.
 
 Directly inspired by 2025-2026 Perturb-seq literature (strictly using ONLY the 6 official
 competition files, exact ``cross_line_10fold`` parity):
-  1. **3-Way Masked Tucker / Bilinear Tensor Completion** (Ahlmann-Eltze et al., Nature
+  1. **3-Way Masked Tucker / Bilinear Tensor Completion** (bilinear et al., Nature
      Methods 2025): jointly factorizes the partially observed 3-way tensor
      ``(6 cell lines x ~2,300 perturbations x 6,546 genes)`` via reliability-weighted
      alternating ridge EM inside each fold:
@@ -13,8 +13,7 @@ competition files, exact ``cross_line_10fold`` parity):
        - Exact LOO 500-gene Tensor Completion prediction ``y_tensor(l, g)``
        - Latent-Space Functional Twin Retrieval in ``z_g*`` space (maps functional complex
          twins like MYBL2 <-> LIN52 onto each other WITHOUT needing shared symbol prefixes!)
-  2. **SYSTEMA Multi-Axis Systemic vs. Perturbation-Specific Decomposition** (Viñas Torné
-     et al., Nature Biotech 2025/2026):
+  2. **Multi-Axis Orthogonal Systemic vs. Perturbation-Specific Decomposition** :
        - Computes an orthonormal rank-8 line-specific systemic basis ``U_l`` (PC0 = ``u_lm``,
          PC1..7 = top orthogonal line-specific stress axes such as RPE1 p53-WT arrest,
          K562 erythroid shift, mitochondrial/ribosomal viability stress).
@@ -22,9 +21,9 @@ competition files, exact ``cross_line_10fold`` parity):
        - Splits prediction into an explicit **8-Axis Systemic Coordinate Head** plus a
          **Perturbation-Specific Rewiring Head** (9-token Cross-Line + Tensor + Twin
          Pre-LN Transformer + Bilinear/Ridge/Twin zero-bottleneck skip gates).
-  3. **SYSTEMA Dual-Space Loss**:
+  3. **Dual-Space Orthogonal Loss**:
        L = L_Pearson+MSE(y_hat, y)
-         + 0.35 * L_Pearson(P_{U_l^perp} y_hat, P_{U_l^perp} y)  [SYSTEMA specific Pearson!]
+         + 0.35 * L_Pearson(P_{U_l^perp} y_hat, P_{U_l^perp} y)  [orthogonal-subspace Pearson!]
          + 0.15 * MSE(c_hat_sys, c_sys)                           [8-axis systemic coords]
          + 0.12 * MSE(y_aux_hat, y_aux)                           [256-d full-transcriptome]
 
@@ -529,7 +528,7 @@ def build_systema_bases(
     k_sys: int = 8,
     seed: int = 42,
 ) -> np.ndarray:
-    """Build orthonormal rank-``k_sys`` SYSTEMA systemic basis ``U_l`` [6, k_sys, 500] per line.
+    """Build orthonormal rank-``k_sys`` orthogonal-subspace systemic basis ``U_l`` [6, k_sys, 500] per line.
 
     Row 0 is strictly ``u_lm_500[l]`` (global line mean response direction); rows 1..k_sys-1
     are the top orthogonal SVD modes of line ``l``'s training perturbations after projecting
@@ -594,7 +593,7 @@ class PreLNBlock(nn.Module):
 
 
 class SystemaTensorTransformer(nn.Module):
-    """9-Token Cross-Line + 3-Way Bilinear Tensor + SYSTEMA Disentangled Architecture."""
+    """9-Token Cross-Line + 3-Way Bilinear Tensor + orthogonal-subspace Disentangled Architecture."""
 
     def __init__(
         self,
@@ -614,7 +613,7 @@ class SystemaTensorTransformer(nn.Module):
         self.k_sys = k_sys
         self.n_scored = n_scored
 
-        # Token 0..5: 6 source cell lines (SVD + WLS + source SYSTEMA 8-axis coords)
+        # Token 0..5: 6 source cell lines (SVD + WLS + source orthogonal-subspace 8-axis coords)
         self.src_proj = nn.Sequential(nn.Linear(tok_dim, d_model), nn.LayerNorm(d_model), nn.SiLU())
         self.src_line_emb = nn.Parameter(torch.randn(1, 6, d_model) * 0.02)
 
@@ -645,7 +644,7 @@ class SystemaTensorTransformer(nn.Module):
             nn.SiLU(),
         )
 
-        # Branch 1: Explicit 8-Axis SYSTEMA Systemic Coordinate Head
+        # Branch 1: Explicit 8-Axis Orthogonal Subspace Systemic Coordinate Head
         self.sys_head = nn.Sequential(
             nn.Linear(384 + cond_dim + 6 * k_sys, 128),
             nn.SiLU(),
@@ -708,7 +707,7 @@ class SystemaTensorTransformer(nn.Module):
 
         h_fuse = self.fuse_mlp(torch.cat([h_cls_out, h_ten_out, h_tg_out, h_s_pool], dim=-1))
 
-        # 1. Explicit 8-Axis SYSTEMA Systemic prediction: [B, k_sys] -> [B, 500]
+        # 1. Explicit 8-Axis Orthogonal Subspace Systemic prediction: [B, k_sys] -> [B, 500]
         src_sys_flat = (src_sys_c * src_mask.unsqueeze(-1)).reshape(bsz, -1)
         c_sys_hat = self.sys_head(torch.cat([h_fuse, base_cond, src_sys_flat], dim=-1))
         y_sys = torch.bmm(c_sys_hat.unsqueeze(1), u_sys_tgt).squeeze(1)
@@ -793,7 +792,7 @@ def systema_dual_loss(
     loss_glob = (weights * (1.0 - r_glob)).sum() / weights.sum().clamp(min=1e-6)
     loss_mse = (weights * (((pn - y_norm) ** 2) * y_mask).sum(dim=1) / cnt.squeeze(1)).sum() / weights.sum().clamp(min=1e-6)
 
-    # 2. SYSTEMA Perturbation-Specific Pearson (orthogonal to target line's rank-8 systemic basis!)
+    # 2. Orthogonal Perturbation-Specific Pearson (orthogonal to target line's rank-8 systemic basis!)
     proj_c = torch.bmm(u_sys_tgt, pred.unsqueeze(-1)).squeeze(-1)
     pred_spec = pred - torch.bmm(proj_c.unsqueeze(1), u_sys_tgt).squeeze(1)
     loss_spec = masked_pearson_loss(pred_spec, y_spec_norm, y_mask, weights)
@@ -809,7 +808,7 @@ def main() -> None:
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
-    print(f"=== Step 41: SYSTEMA-Disentangled 3-Way Bilinear Tensor Network | device={device} ===", flush=True)
+    print(f"=== Step 41: Subspace-Disentangled 3-Way Bilinear Tensor Network | device={device} ===", flush=True)
 
     data_dir = find_data_dir()
     train_df = pd.read_parquet(data_dir / "train.parquet")
@@ -954,7 +953,7 @@ def main() -> None:
 
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True)
 
-        # 3. SYSTEMA Rank-8 Orthonormal Systemic Basis per cell line (strictly in-fold!)
+        # 3. Rank-8 Orthogonal Orthonormal Systemic Basis per cell line (strictly in-fold!)
         sys_bases = build_systema_bases(x_tr, meta_tr, scored_col_idx, u_lm_500, k_sys=k_sys, seed=100 + fold_id)
 
         # 4. Fit 3-Way Masked Bilinear Tensor Completion (strictly on train fold!)
@@ -992,7 +991,7 @@ def main() -> None:
             by_gene_tr, by_gene_full, scored_col_idx, scored_genes,
         )
 
-        # 6. Pack source tokens (with source SYSTEMA 8-axis stress coordinates!)
+        # 6. Pack source tokens (with source orthogonal-subspace 8-axis stress coordinates!)
         def build_pack_s(mdf, bg, x_imp_m, lrms):
             n_r = len(mdf)
             src_tok = np.zeros((n_r, 6, 96 + 5 + k_sys), dtype=np.float32)
@@ -1028,7 +1027,7 @@ def main() -> None:
                     v5c = v5 - float(v5.mean())
                     v5z = (v5c / max(float(np.std(v5c)), 1e-8)).astype(np.float32)
                     src_raw5[i, si] = v5z
-                    # Project source line's response onto THAT source line's 8-axis SYSTEMA basis!
+                    # Project source line's response onto THAT source line's 8-axis orthogonal subspace basis!
                     sc_coords = (sys_bases[si] @ v5z).astype(np.float32) / math.sqrt(float(n_sc))
                     src_sys_c[i, si] = sc_coords
                     bs = float(baseline_log[s_ln][col]) if col is not None else 0.0
@@ -1066,7 +1065,7 @@ def main() -> None:
         for pk in (pk_tr, pk_va, pk_te):
             pk["src_tok"][:, :, :96] = pk["src_tok"][:, :, :96] / tk_std
 
-        # 7. Training targets: global y_norm + SYSTEMA c_sys_true + SYSTEMA orthogonal y_spec_norm!
+        # 7. Training targets: global y_norm + orthogonal-subspace c_sys_true + orthogonal-subspace orthogonal y_spec_norm!
         y_raw = x_tr[use_pos][:, scored_col_idx].astype(np.float64)
         y_mask_tr = ~np.isnan(y_raw)
         for ii, gg in enumerate(meta_use["target_gene"]):
@@ -1087,7 +1086,7 @@ def main() -> None:
                 if sd > 1e-8:
                     y_tr_norm[ii, m] = vc / sd
                     li = int(pk_tr["tgt_li"][ii])
-                    # Project normalized target onto target line's orthonormal rank-8 SYSTEMA basis
+                    # Project normalized target onto target line's orthonormal rank-8 orthogonal-subspace basis
                     u_b = sys_bases[li].astype(np.float64)  # [k_sys, 500]
                     c_i = u_b @ y_tr_norm[ii].astype(np.float64)
                     c_sys_true[ii] = c_i.astype(np.float32)
@@ -1271,7 +1270,7 @@ def main() -> None:
         oof_list.append(va_ens)
         var_list.append(var_va)
         print(
-            f"Fold {fold_id:02d} ({time.time() - tf:5.1f}s): tensor3W={sc_tensor_only:.5f} | zTwin={sc_twin_only:.5f} | full={sc_f:.5f} | {n_seeds}-seed SYSTEMA-Tensor+TTA={sc_t:.5f}",
+            f"Fold {fold_id:02d} ({time.time() - tf:5.1f}s): tensor3W={sc_tensor_only:.5f} | zTwin={sc_twin_only:.5f} | full={sc_f:.5f} | {n_seeds}-seed orthogonal-subspace-Tensor+TTA={sc_t:.5f}",
             flush=True,
         )
 
@@ -1292,8 +1291,8 @@ def main() -> None:
     sc_all, pe_all = score_pearson(y_oof_true, oof_all, meta_oof["target_gene"].tolist(), scored_genes)
     per_line = {ln: round(float(np.mean(pe_all[meta_oof["line"].to_numpy() == ln])), 5) for ln in SCORED_LINES}
 
-    print(f"\n=== Step 41 SYSTEMA-Tensor Complete ({time.time() - t0:.1f}s) ===", flush=True)
-    print(f"OOF Mean Pearson ({n_splits * n_seeds} SYSTEMA-Tensor nets + TTA): {sc_all:.5f} | {per_line}", flush=True)
+    print(f"\n=== Step 41 orthogonal-subspace-Tensor Complete ({time.time() - t0:.1f}s) ===", flush=True)
+    print(f"OOF Mean Pearson ({n_splits * n_seeds} orthogonal-subspace-Tensor nets + TTA): {sc_all:.5f} | {per_line}", flush=True)
 
     np.savez_compressed(
         out_dir / "step41_gpu_systema_tensor_source_only_cross_line_10fold.npz",

@@ -41,14 +41,14 @@ SUB-039,2026-12-16,EXP-071,SUB-066_master_v45_13m_flow_dual_deg_complex_eb.csv,0
 SUB-040,2026-12-16,EXP-072,SUB-068_zero_param_5050_master_v45_plus_sub064.csv,0.67863,,True,True,ref=59987726; 16/16 monotonic CV->LB; repo link included; +0.00007 over SUB-064,0.68275
 SUB-041,2026-12-16,EXP-073,SUB-059_step22b_gpu_flow_bridge_fulltest.csv,0.65685,,True,False,step22b fulltest base
 SUB-042,2026-12-16,EXP-074,SUB-060_step23b_gpu_attn_raw6546_fulltest.csv,0.66149,,True,False,step23b fulltest base
-SUB-043,2026-12-17,EXP-075,SUB-070_step39_gpu_perturb_icl.csv,0.65534,,True,False,step39 PerturbICL base model,
+SUB-043,2026-12-17,EXP-075,SUB-070_step39_gpu_perturb_icl.csv,0.65534,,True,False,step39 RetrievalICL base model,
 SUB-044,2026-12-17,EXP-076,SUB-071_step40_gpu_pathway_perceiver.csv,0.63653,,True,False,step40 PathwayPerceiver v1 base model,
-SUB-045,2026-12-17,EXP-077,SUB-072_step41_gpu_systema_tensor.csv,0.61265,,True,False,step41 SYSTEMA-Tensor v1 base model,
-SUB-046,2026-12-17,EXP-078,SUB-073_step41b_gpu_systema_tensor_v2.csv,0.63338,,True,False,step41b SYSTEMA-Tensor v2 base model,
+SUB-045,2026-12-17,EXP-077,SUB-072_step41_gpu_systema_tensor.csv,0.61265,,True,False,step41 orthogonal-subspace-Tensor v1 base model,
+SUB-046,2026-12-17,EXP-078,SUB-073_step41b_gpu_systema_tensor_v2.csv,0.63338,,True,False,step41b orthogonal-subspace-Tensor v2 base model,
 SUB-047,2026-12-17,EXP-079,SUB-076_step40b_gpu_pathway_perceiver_v2.csv,0.65888,,True,False,step40b PathwayPerceiver v2 base model,
 SUB-048,2026-12-18,EXP-080,SUB-077_sub068_plus_step40b_perceiver_v2.csv,0.68043,0.68328,True,True,ref=60035996; 17/17 monotonic CV->LB; +0.00053 LB -> #3 overall (0.00008 behind #2); repo link included,0.68328
 SUB-049,2026-12-18,EXP-081,SUB-074_step42_gpu_rectified_flow_icl.csv,0.58940,,True,False,step42 RectifiedFlow-ICL base model (Kaggle GPU),
-SUB-050,2026-12-18,EXP-082,SUB-079_step43_gpu_perturb_icl_v2.csv,0.65634,,True,False,step43 PerturbICL v2 base model,
+SUB-050,2026-12-18,EXP-082,SUB-079_step43_gpu_perturb_icl_v2.csv,0.65634,,True,False,step43 RetrievalICL v2 base model,
 SUB-051,2026-12-18,EXP-083,SUB-075_master_v5_16m_perceiver_icl_ddim.csv,0.67837,,True,False,Master v5 (16m w/ Step40) standalone,
 SUB-052,2026-12-18,EXP-084,SUB-078_master_v6_16m_perceiver_v2.csv,0.68000,,True,False,Master v6 (16m w/ Step40b) standalone,
 SUB-053,2026-12-18,EXP-085,SUB-081_master_v6_plus_sub077_plus_step42_rectflow.csv,0.68093,0.68374,True,True,ref=60038213; 18/18 monotonic CV->LB; +0.00046 LB -> #2 OVERALL (+0.00038 ahead of #3); repo link included,0.68374

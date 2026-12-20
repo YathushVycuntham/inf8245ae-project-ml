@@ -3,7 +3,7 @@
 Upgrades Step 48 (which lifted 18m Stage-1 to 0.67958 [+0.00009], +0.00034 HepG2, +0.00013 Jurkat,
 and +0.00005 directly on top of SUB-091 0.68394 LB) along 3 principled Bayesian axes:
   1. **Spherical / Cosine-Space 2-Scale Variational DPMM (`K=32` & `K=96`)**:
-     L2-normalizes 64-dim SVD of SYSTEMA-whitened responses onto the unit sphere before fitting
+     L2-normalizes 64-dim SVD of subspace-whitened responses onto the unit sphere before fitting
      spherical Dirichlet-Process mixtures, clustering strictly by biological pathway direction.
   2. **Strong 96-dim `soft_row_norm` Dirichlet-Regime Bayesian Shrinkage Ridge (`DirRidge v2`)**:
      Fits target-line global + per-regime MAP shrinkage deltas in the full 96-dim `soft_row_norm`
@@ -310,7 +310,7 @@ def fit_and_infer_cosine_dpmm_and_dir_ridge_v2(
     n_sc = len(scored_genes)
     sg2i = {g: i for i, g in enumerate(scored_genes)}
 
-    # 1. Unit-sphere 64-dim SVD of SYSTEMA-whitened responses (pure biological direction!)
+    # 1. Unit-sphere 64-dim SVD of subspace-whitened responses (pure biological direction!)
     mu_o = x_orth_tr.mean(axis=0, keepdims=True).astype(np.float64)
     _, _, vt_o = randomized_svd(x_orth_tr.astype(np.float64) - mu_o, n_components=64, random_state=42)
     zo_tr = (x_orth_tr.astype(np.float64) - mu_o) @ vt_o.T

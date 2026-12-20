@@ -6,7 +6,7 @@ that held Step 40's standalone score to 0.63653:
   1. **Per-Source 6-Line Biological Gene Queries** (500 output genes x 15 dynamic signals):
      Each output gene j now directly sees ALL 6 source-line exact-LOO Ridge predictions
      ``src_ridge[:, j]``, ALL 6 source-line raw shifts ``src_raw500[:, j]``, same-target-line
-     3-level Protein-Complex Sibling consensus ``y_cpx[j]``, SYSTEMA-Whitened Functional
+     3-level Protein-Complex Sibling consensus ``y_cpx[j]``, Subspace-Whitened Functional
      Twin consensus ``y_twin[j]``, and ``same_fam[j]``, fused with static biological identity
      ``[gene_svd_32(j), baseline_6lines(j), line_mean_6lines(j), gene_emb_32(j)]``!
   2. **Learned Context-Conditioned Per-Source Attention Gating** (replacing fixed WLS
@@ -795,7 +795,7 @@ def main() -> None:
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True).astype(np.float64)
         raw_std_tr = np.maximum(np.std(x_src_norm_tr - x_mean_tr, axis=0, keepdims=True), 1e-6).astype(np.float32)
 
-        # Rank-8 SYSTEMA-whitened 6,546 vectors for clean Complex-Sibling & Functional Twin consensus
+        # Rank-8 subspace-whitened 6,546 vectors for clean Complex-Sibling & Functional Twin consensus
         b6546 = np.zeros((len(ALL_LINES), 8, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):
             rows = line_rows_tr[ln]

@@ -748,7 +748,7 @@ def main() -> None:
         tg_emb = np.hstack([v_gene, b_z, np.ones((len(gene_cols), 1), dtype=np.float64)]).astype(np.float32)
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True)
 
-        # SYSTEMA rank-8 whitened representations
+        # rank-8 orthogonal whitened representations
         b6546 = np.zeros((len(ALL_LINES), 8, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):
             rows = line_rows_tr[ln]

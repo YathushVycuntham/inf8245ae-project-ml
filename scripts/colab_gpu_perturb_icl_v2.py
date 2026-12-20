@@ -1,4 +1,4 @@
-"""Colab / Kaggle GPU Trainer — Step 39: PerturbICLTransformer (In-Context Retrieval Transformer).
+"""Colab / Kaggle GPU Trainer — Step 39: RetrievalICLTransformer (In-Context Retrieval Transformer).
 
 A genuinely orthogonal, fast (25-token!) Transformer architecture purpose-built for Perturb-seq:
   - For every query (target_line L, target_gene g), retrieves Top-K=24 observed neighbor
@@ -637,7 +637,7 @@ class PreLNTransformerBlock(nn.Module):
         return x
 
 
-class PerturbICLTransformer(nn.Module):
+class RetrievalICLTransformer(nn.Module):
     """25-Token In-Context Retrieval Transformer with Zero-Bottleneck 500-Gene Pointer Attention."""
 
     def __init__(
@@ -864,7 +864,7 @@ def masked_pearson_mse_loss(
 
 @torch.no_grad()
 def predict_icl_jackknife(
-    model: PerturbICLTransformer,
+    model: RetrievalICLTransformer,
     pack: dict[str, np.ndarray],
     src_ridge: np.ndarray,
     nb_idx: np.ndarray,
@@ -933,7 +933,7 @@ def main() -> None:
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
-    print(f"=== Step 43: PerturbICL v2 (25-Token ICL + sqrt(500) u_lm + Learned Source Gate) | device={device} ===", flush=True)
+    print(f"=== Step 43: RetrievalICL v2 (25-Token ICL + sqrt(500) u_lm + Learned Source Gate) | device={device} ===", flush=True)
 
     data_dir = find_data_dir()
     train_df = pd.read_parquet(data_dir / "train.parquet")
@@ -1225,7 +1225,7 @@ def main() -> None:
                 torch.cuda.manual_seed_all(seed_cur)
             np.random.seed(seed_cur)
 
-            model = PerturbICLTransformer(
+            model = RetrievalICLTransformer(
                 tok_dim=pack_use["src_tok"].shape[-1],
                 tg_dim=pack_use["tg_feat"].shape[-1],
                 cond_dim=pack_use["base_cond"].shape[-1],
@@ -1364,7 +1364,7 @@ def main() -> None:
     sc_all, pe_all = score_pearson(y_oof_true, oof_all, meta_oof["target_gene"].tolist(), scored_genes)
     per_line = {ln: round(float(np.mean(pe_all[meta_oof["line"].to_numpy() == ln])), 5) for ln in SCORED_LINES}
 
-    print(f"\n=== Step 39 PerturbICLTransformer Complete ({time.time() - t0:.1f}s) ===", flush=True)
+    print(f"\n=== Step 39 RetrievalICLTransformer Complete ({time.time() - t0:.1f}s) ===", flush=True)
     print(f"OOF Mean Pearson ({n_splits * n_seeds} ICL-Transformers + TTA): {sc_all:.5f} | {per_line}", flush=True)
 
     np.savez_compressed(

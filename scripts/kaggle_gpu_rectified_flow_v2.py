@@ -1,10 +1,10 @@
-"""Kaggle / Modal GPU Trainer — Step 42b: RectifiedFlow-Perceiver v2 (OT-CFM + 500-Gene Query Decoder + Rank-8 SYSTEMA).
+"""Kaggle / Modal GPU Trainer — Step 42b: RectifiedFlow-Perceiver v2 (OT-CFM + 500-Gene Query Decoder + Rank-8 Orthogonal Subspace).
 
 Directly fuses BOTH of our +0.00099 Public LB breakthroughs (Step 40b Perceiver v2 +0.00053 LB
 and Step 42 RectifiedFlow-ICL +0.00046 LB -> #2 overall 0.68374!) while fixing Step 42's
 train/inference noisy-endpoint mismatch:
   1. **192-d OT-CFM Rectified Flow (4-block AdaLN-Zero)** conditioned on 6-Line Transformer +
-     Exact-LOO Ridge + 3-level Complex-Sibling + SYSTEMA-Whitened Functional Twin consensus.
+     Exact-LOO Ridge + 3-level Complex-Sibling + Subspace-Whitened Functional Twin consensus.
   2. **Clean Endpoint Distillation + Zero-Init Residual**: trains velocity field v*(x_t, t | c)
      along straight OT paths AND decodes a time-gated clean blend ``(1 - t^2) * z_ridge + t^2 * x1_hat``
      during training (matching the clean 16-step RK2 ODE posterior mean at inference!).
@@ -12,7 +12,7 @@ train/inference noisy-endpoint mismatch:
      mean + context into 16 pathway latent tokens; all 500 output genes query them using
      ``[gene_svd_32(j), baseline_6lines(j), line_mean_6lines(j), gene_emb(j), 6*src_ridge(j),
        y_ridge(j), y_cpx(j), y_tw(j), x1_500_proj(j)]`` via FlashAttention!
-  4. **Rank-8 sqrt(500) SYSTEMA Systemic Residual Head** + BioAug Mixup + SWA + Jackknife TTA
+  4. **Rank-8 sqrt(500) Orthogonal Subspace Residual Head** + BioAug Mixup + SWA + Jackknife TTA
      + ``by_gene_full`` test lookup + fp16 + per-fold checkpointing (``RF2_FOLDS``).
 
 Strictly uses ONLY the 6 official competition files, exact ``cross_line_10fold`` parity.
@@ -453,7 +453,7 @@ class GeneCrossAttention(nn.Module):
 
 
 class RectifiedFlowPerceiverV2(nn.Module):
-    """OT-CFM Rectified Flow + 500-Gene Biological Query Cross-Attention + Rank-8 SYSTEMA."""
+    """OT-CFM Rectified Flow + 500-Gene Biological Query Cross-Attention + Rank-8 Orthogonal Subspace."""
 
     def __init__(
         self,
@@ -518,7 +518,7 @@ class RectifiedFlowPerceiverV2(nn.Module):
         self.raw_gate = nn.Linear(d_flow, 6)
         self.skip_gate = nn.Linear(d_flow + 6, 5)  # [ridge, raw, cpx, twin, x1_500_proj]
 
-        # Rank-8 sqrt(500) SYSTEMA Residual Head!
+        # Rank-8 sqrt(500) Orthogonal Subspace Residual Head!
         self.sys8_head = nn.Sequential(
             nn.Linear(d_flow + cond_dim + 6 * k_sys, 128),
             nn.GELU(),
@@ -670,7 +670,7 @@ def main() -> None:
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = device.type == "cuda"
-    print(f"=== Step 42b: RectifiedFlow-Perceiver v2 (OT-CFM + 500-Gene Query + Rank-8 SYSTEMA) | device={device} ===", flush=True)
+    print(f"=== Step 42b: RectifiedFlow-Perceiver v2 (OT-CFM + 500-Gene Query + Rank-8 Orthogonal Subspace) | device={device} ===", flush=True)
 
     data_dir = find_data_dir()
     train_df = pd.read_parquet(data_dir / "train.parquet")
@@ -815,7 +815,7 @@ def main() -> None:
         gene_static_500 = np.hstack([v_gene[scored_col_idx, :32], b_z[scored_col_idx], lm_z[scored_col_idx]]).astype(np.float32)
         x_mean_tr = np.mean(x_src_norm_tr, axis=0, keepdims=True)
 
-        # Rank-8 SYSTEMA bases (500-gene and 6,546-gene)
+        # Rank-8 Orthogonal Subspace bases (500-gene and 6,546-gene)
         sys_b500 = np.zeros((len(ALL_LINES), k_sys, n_sc), dtype=np.float32)
         sys_b6546 = np.zeros((len(ALL_LINES), k_sys, len(gene_cols)), dtype=np.float32)
         for li, ln in enumerate(ALL_LINES):

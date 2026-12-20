@@ -4,7 +4,7 @@ Strictly within competition data and exact cross_line_10fold (source_only extra 
   1. Target-Space PCA / Reduced-Rank Ridge (RRR):
        Fit pairwise LOO Ridge into top-K target PCs of Delta (K in {32, 64, 96, 128, 256, full}),
        reconstruct Y_hat = Z_hat @ V_K^T, and compare all-500 Pearson + Top-20 DEG Pearson!
-  2. Standalone Closed-Form Bilinear Ridge (Ahlmann-Eltze style + Transpose-PCA):
+  2. Standalone Closed-Form Bilinear Ridge (Transpose-PCA):
        Compare two legal training-only knocked-down gene representations:
          (a) Transpose-PCA on the 6,546 x 6,546 gene-gene correlation matrix (pure gene co-expression)
          (b) Perturbation SVD-64 + 6-line baseline_expression (tg_prior_71)
