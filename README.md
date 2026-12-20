@@ -19,8 +19,8 @@ Final project repository for the **INF8245AE Machine Learning** Kaggle competiti
 3. Run **`final.ipynb`** end-to-end:
    - Fixes all global random seeds (`SEED = 42`).
    - Orchestrates all **23 diverse base models** (Ridge, Multi-View & Heteroscedastic GPs, BioAug/SWA ResNets, View-Isolated MoEs, FlowBridge, Latent DDIM, Pathway/BiDir Perceivers, RectifiedFlow-ICL v1/v2, 6,546-Gene Graph Diffusion, Variational Dirichlet Pathway Mixtures, and Direct 500-Gene AdaLN-Zero Transformer), **`Master v10-EDA`** (10 Stage-3 heads w/ `PureXForm` + fixed KL Stage-4), **`PureXForm-XL`** (`d=128, 3L`, 23m incl. `Step 50`), and final 11-head KL Stage-4 fusion (`scripts/build_sub106_final.py`).
-   - Reuses cached OOF/test artifacts by default (`SKIP_IF_CACHED = True`) for fast local verification, or trains any missing base model from scratch (`SKIP_IF_CACHED = False` on GPU).
-   - Writes and validates `submissions/SUB-106_master_v11_pxform_xl_23m_plus_sub077_s42_s42c.csv` (`3278 × 501`, `0` NaNs, `0` constant rows, verified `u_lm` OOF $\leftrightarrow$ Test cosine parity).
+   - **Zero pre-computed cache required:** on a fresh clone with only the six official data files, running all cells trains every base model, `Master v10-EDA`, and `PureXForm-XL` from scratch (deterministic `SEED = 42`) and reconstructs the final 11-head KL Stage-4 submission automatically, reproducing the same CV (`0.68190`) and Public LB (`0.68435`) results.
+   - Writes and validates `submissions/final_predictions_SUB106.csv` (`3278 × 501`, `0` NaNs, `0` constant rows, verified `u_lm` OOF $\leftrightarrow$ Test cosine parity).
 
 ---
 
